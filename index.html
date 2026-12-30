@@ -78,15 +78,15 @@
   }
 
   .cam-strip {
-    pointer-events: auto; display: flex; align-items: center; gap: 2px; padding: 3px 4px;
+    pointer-events: auto; display: flex; align-items: center; justify-content: center;
+    gap: 2px; padding: 3px 4px;
     background: rgba(15,22,30,0.88); border: 1px solid rgba(255,255,255,0.15);
     border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,0.32);
-    max-width: 100%; overflow-x: auto; scrollbar-width: none;
+    max-width: 100%;
   }
-  .cam-strip::-webkit-scrollbar { display: none; }
   .cbtn {
     border: none; background: transparent; color: rgba(255,255,255,0.88);
-    font-size: 11.5px; font-weight: 700; padding: 5px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; padding: 5px 8px; border-radius: 999px;
     cursor: pointer; white-space: nowrap; flex-shrink: 0;
   }
   .cbtn.active { background: #c55a00; color: #fff; }
@@ -354,13 +354,12 @@
     </div>
 
     <nav class="cam-strip">
-      <button class="cbtn active" data-cam="orbit">3D Orbit</button>
+      <button class="cbtn active" data-cam="orbit">Orbit</button>
       <button class="cbtn" data-cam="tee">Tee 6'</button>
-      <button class="cbtn" data-cam="approach" id="btn-cam-app">Approach 6'</button>
+      <button class="cbtn" data-cam="approach" id="btn-cam-app">Approach</button>
       <button class="cbtn" data-cam="green">Green</button>
       <button class="cbtn" data-cam="top">Plan</button>
       <button class="cbtn gold" id="btn-trace">▶ Trace</button>
-      <button class="cbtn" id="btn-spin">Spin</button>
     </nav>
   </div>
 

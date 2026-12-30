@@ -1967,7 +1967,7 @@ cv.addEventListener("pointerdown", e => {
   cv.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   dragButton = e.button;
-  autoSpin = false; document.getElementById("btn-spin").classList.remove("active");
+  autoSpin = false;
   if (pointers.size === 1) { downPos = [e.clientX, e.clientY]; movedPx = 0; }
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
@@ -2082,7 +2082,6 @@ document.getElementById("btn-hpick").addEventListener("click", () => toggleSheet
 document.getElementById("close-holes").addEventListener("click", () => closeAllSheets());
 
 document.querySelectorAll(".cbtn[data-cam]").forEach(b => b.addEventListener("click", () => { closeAllSheets(); setPreset(b.dataset.cam); }));
-document.getElementById("btn-spin").addEventListener("click", e => { autoSpin = !autoSpin; e.currentTarget.classList.toggle("active", autoSpin); });
 document.getElementById("btn-trace").addEventListener("click", e => {
   tracerOn = true; tracerT = 0; e.currentTarget.classList.add("active");
   if (!showPlan) { showPlan = true; document.getElementById("t-plan").checked = true; }
