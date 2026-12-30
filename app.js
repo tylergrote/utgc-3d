@@ -64,6 +64,8 @@ let autoSpin = false, tracerOn = false, tracerT = 0;
 let activeMode = "orbit";
 let pinMode = "mid"; // "front" | "mid" | "back" | "custom"
 let customPin = null;
+let caddieCollapsed = false;
+try { caddieCollapsed = localStorage.getItem("utgc_cad_col") === "1"; } catch {}
 
 // Wind State
 const WIND = { mph: 0, gusts: 0, fromDeg: 180, live: false, status: "Checking UTGC weather…" };
@@ -746,6 +748,7 @@ function setPreset(mode, snap = false) {
   document.querySelectorAll(".cbtn[data-cam]").forEach(b => b.classList.toggle("active", b.dataset.cam === mode));
   document.getElementById("pin-bar").classList.toggle("show", mode === "green" || mode === "approach");
   document.getElementById("pin-hint").style.display = mode === "green" ? "inline" : "none";
+  updateCaddieCard();
 
   const [tx, tz] = D.pts.tee, [lx, lz] = PLAN.land, [px, pz] = PLAN.pin, [gcx, gcz] = D.pts.gc;
   const yTee = groundY(tx, tz), yLand = groundY(lx, lz), yGc = groundY(gcx, gcz);
@@ -1495,14 +1498,8 @@ function syncPlanUI() {
   const cTxt = Math.abs(wHole.cross) < 1.5 ? "" : (wHole.cross > 0 ? ` · ${Math.round(wHole.cross)} mph R→L` : ` · ${Math.round(-wHole.cross)} mph L→R`);
   document.getElementById("wind-effect").innerHTML = `<strong>Hole ${m.n} (${Math.round(D.geo.brg)}°):</strong> ${hTxt}${cTxt}<br><span style="color:#ffd66b;">Approach wind effect: ${PLAN.windAdj >= 0 ? "+" : ""}${PLAN.windAdj}y · Elev: ${PLAN.elevAdj >= 0 ? "+" : ""}${PLAN.elevAdj}y</span>`;
 
-  // Live GPS Caddie Banner
-  const cbar = document.getElementById("caddie-bar");
-  if (GPS.active && GPS.onHole && PLAN.gpsClub) {
-    cbar.classList.add("show");
-    cbar.innerHTML = `<strong style="color:#66b8ff;">◎ YOU → PIN: ${PLAN.gpsRaw}y</strong> · Plays <strong style="color:#ffd66b;">${PLAN.gpsPlays}y</strong> → <strong style="color:#6ee7a0;">${PLAN.gpsClub.name}</strong><div style="font-size:10.5px;color:rgba(255,255,255,0.74);margin-top:2px;">F ${PLAN.gpsFront} · M ${PLAN.gpsMid} · B ${PLAN.gpsBack} ${GPS.demo ? "· (Test Spot)" : ""}</div>`;
-  } else {
-    cbar.classList.remove("show");
-  }
+  // Live Collapsible Caddie Call Card
+  updateCaddieCard();
 
   // Round score badge in top bar
   const played = Object.keys(roundData).filter(k => roundData[k]?.score);
@@ -1516,6 +1513,85 @@ function syncPlanUI() {
   } else {
     badge.style.display = "none";
   }
+}
+
+function updateCaddieCard() {
+  const card = document.getElementById("caddie-card");
+  if (!D) { card.classList.remove("show"); return; }
+  const isGps = GPS.active && GPS.onHole && PLAN.gpsClub;
+  const show = isGps || activeMode === "approach" || activeMode === "tee";
+  card.classList.toggle("show", show);
+  if (!show) return;
+
+  card.classList.toggle("gps-mode", !!isGps);
+  card.classList.toggle("collapsed", caddieCollapsed);
+  document.getElementById("cad-chev").textContent = caddieCollapsed ? "▾" : "▴";
+
+  const m = D.meta, tc = PLAN.teeClub, ac = PLAN.appClub;
+  const isAppShot = activeMode === "approach" || PLAN.isPar3 || !!isGps;
+
+  // Compute shot-specific wind guidance
+  const fromPt = isGps ? [GPS.x, GPS.z] : (activeMode === "tee" ? D.pts.tee : (PLAN.isPar5 && PLAN.layup ? PLAN.layup : PLAN.land));
+  const toPt = isAppShot ? PLAN.pin : PLAN.land;
+  const pl = calcPlaysLike(fromPt, toPt);
+  let windTip = "";
+  if (Math.abs(pl.head) >= 4) {
+    windTip = pl.head > 0
+      ? `${Math.round(pl.head)} mph into (+${Math.max(1, pl.windAdj)}y) — take enough club and swing smooth.`
+      : `${Math.round(-pl.head)} mph helping (${pl.windAdj}y) — ball releases more; land it short of the pin.`;
+  }
+  if (Math.abs(pl.cross) >= 5) {
+    const dir = pl.cross > 0 ? "R→L (start right)" : "L→R (start left)";
+    windTip += (windTip ? " " : "") + `${Math.round(Math.abs(pl.cross))} mph ${dir}.`;
+  }
+
+  let badge = "Caddie", main = "", body = "";
+  const chips = [];
+
+  if (isAppShot) {
+    const club = isGps ? PLAN.gpsClub : (PLAN.isPar3 ? PLAN.appClub : ac);
+    const rawY = isGps ? PLAN.gpsRaw : PLAN.remYds;
+    const playsY = isGps ? PLAN.gpsPlays : PLAN.playsYds;
+    badge = isGps ? "◎ GPS Caddie" : (PLAN.isPar3 ? "Par 3 Call" : "Approach Call");
+    main = `${club.name} · ${rawY}y (plays ${playsY}y)`;
+
+    const pinAdvice = pinMode === "back"
+      ? (m.avoid.toLowerCase().includes("long")
+          ? "Back pin: play a few yards short — never fly it over the back."
+          : `Back pin: ${m.pins}.`)
+      : pinMode === "front"
+        ? "Front pin: carry the front edge and keep it below the hole."
+        : `Leave it: ${m.leaveIt}.`;
+
+    const posture = m.tag === "scoring"
+      ? "Scoring hole — play for the flag side."
+      : m.tag === "danger"
+        ? "Danger hole — center of green, take your medicine."
+        : "";
+
+    const baseLine = (PLAN.isPar3 ? m.teeTxt : (m.appTxt || m.headline));
+    const gpsRow = isGps ? `<div style="color:#8cd0ff;font-weight:700;margin-bottom:4px;">F ${PLAN.gpsFront}y · M ${PLAN.gpsMid}y · B ${PLAN.gpsBack}y ${GPS.demo ? "(Test Spot)" : ""}</div>` : "";
+    body = `${gpsRow}<div><strong>${baseLine}</strong> Green tilts <strong>${m.tilt.toLowerCase()}</strong>. ${pinAdvice} ${posture}</div>`;
+    if (windTip) chips.push(`<span class="cad-chip wind">🌬 ${windTip}</span>`);
+    chips.push(`<span class="cad-chip avoid">✕ Avoid: ${m.avoid}</span>`);
+    chips.push(`<span class="cad-chip bail">✓ Bailout: ${m.bailout}</span>`);
+  } else {
+    // Tee 6' on Par 4 / Par 5
+    const sign = PLAN.landDiffFt >= 0 ? "+" : "";
+    badge = "Tee Call";
+    main = `${tc.name} · ${PLAN.teeYds}y (${sign}${PLAN.landDiffFt} ft) → leaves ${PLAN.remYds}y`;
+    const missTxt = `Miss window ${tc.mL}L–${tc.mR}R.`;
+    const layTxt = PLAN.isPar5 && m.layupTxt ? ` Next: ${m.layupTxt}` : ` Sets up ${ac.name} (${PLAN.remYds}y, plays ${PLAN.playsYds}y).`;
+    body = `<div><strong>${m.teeTxt}</strong> ${missTxt}${layTxt}</div>`;
+    if (windTip) chips.push(`<span class="cad-chip wind">🌬 ${windTip}</span>`);
+    chips.push(`<span class="cad-chip avoid">✕ ${m.avoid}</span>`);
+    if (m.tag === "scoring") chips.push(`<span class="cad-chip bail">✓ Scoring hole</span>`);
+    else if (m.tag === "danger") chips.push(`<span class="cad-chip avoid">! Danger hole</span>`);
+  }
+
+  document.getElementById("cad-badge").textContent = badge;
+  document.getElementById("cad-main").textContent = main;
+  document.getElementById("caddie-body").innerHTML = `${body}<div class="cad-meta">${chips.join("")}</div>`;
 }
 
 function applyPlanChange(snapCam = false) {
@@ -2060,6 +2136,11 @@ document.getElementById("fab-score").addEventListener("click", () => toggleSheet
 document.getElementById("close-score").addEventListener("click", () => closeAllSheets());
 document.getElementById("fab-layers").addEventListener("click", () => toggleSheet("layers-sheet"));
 document.getElementById("close-layers").addEventListener("click", () => closeAllSheets());
+document.getElementById("caddie-toggle").addEventListener("click", () => {
+  caddieCollapsed = !caddieCollapsed;
+  try { localStorage.setItem("utgc_cad_col", caddieCollapsed ? "1" : "0"); } catch {}
+  updateCaddieCard();
+});
 
 document.querySelectorAll("[data-sctab]").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("[data-sctab]").forEach(x => x.classList.toggle("active", x === b));
@@ -2130,6 +2211,7 @@ boot();
 
 window.__utgc = {
   loadHole, setPreset, toggleSheet, toggleDemoGPS,
+  setCaddieCollapsed: v => { caddieCollapsed = !!v; updateCaddieCard(); },
   setWind: (mph, deg) => { WIND.mph = mph; WIND.fromDeg = deg; WIND.status = "Test wind"; updateWindDirButtons(); applyPlanChange(false); },
   setTeeClub: id => { holeTeeChoice[activeHoleNum] = id; applyPlanChange(true); },
 };
