@@ -23,17 +23,534 @@ const DEFAULT_BAG = [
 const DIR_LABELS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const degToCompass = d => DIR_LABELS[Math.round(((d % 360 + 360) % 360) / 45) % 8];
 
-// Persistent State (Bag + Round Scores)
+// Persistent State (Bag + Rapsodo Miss Windows + Round Scores)
 let bag = DEFAULT_BAG.map(c => ({ ...c }));
 try {
   const sb = JSON.parse(localStorage.getItem("utgc_bag_v2") || "null");
-  if (sb && sb.yds) for (const c of bag) if (typeof sb.yds[c.id] === "number") c.yds = sb.yds[c.id];
+  if (sb && sb.clubs) {
+    for (const c of bag) {
+      const s = sb.clubs[c.id];
+      if (!s) continue;
+      if (typeof s.yds === "number") c.yds = s.yds;
+      if (typeof s.mL === "number") c.mL = s.mL;
+      if (typeof s.mR === "number") c.mR = s.mR;
+      if (typeof s.dy === "number") c.dy = s.dy;
+      if (typeof s.bias === "number") c.bias = s.bias;
+      if (typeof s.cut === "number") c.cut = s.cut;
+      if (typeof s.apex === "number") c.apex = s.apex;
+      if (typeof s.nClean === "number") c.nClean = s.nClean;
+      if (typeof s.nTossed === "number") c.nTossed = s.nTossed;
+    }
+  } else if (sb && sb.yds) {
+    for (const c of bag) if (typeof sb.yds[c.id] === "number") c.yds = sb.yds[c.id];
+  }
 } catch {}
 function saveBag() {
   try {
-    const yds = {}; for (const c of bag) yds[c.id] = c.yds;
-    localStorage.setItem("utgc_bag_v2", JSON.stringify({ yds }));
+    const yds = {}, clubs = {};
+    for (const c of bag) {
+      yds[c.id] = c.yds;
+      clubs[c.id] = { yds: c.yds, mL: c.mL, mR: c.mR, dy: c.dy, bias: c.bias, cut: c.cut, apex: c.apex, nClean: c.nClean, nTossed: c.nTossed };
+    }
+    localStorage.setItem("utgc_bag_v2", JSON.stringify({ yds, clubs }));
   } catch {}
+}
+
+// --- Rapsodo MLM / MLM2PRO CSV Ingestion & Bad-Shot Outlier Filter ---
+let rapRawShots = []; // parsed shots awaiting preview/apply
+let rapComputed = []; // per-club stats ready to apply
+let savedRapShots = []; // persisted labeled shots { cid, dist, carry, side, apex, tossed }
+try {
+  const srs = JSON.parse(localStorage.getItem("utgc_rap_shots_v1") || "null");
+  if (Array.isArray(srs)) savedRapShots = srs;
+} catch {}
+function saveRapShots() {
+  try { localStorage.setItem("utgc_rap_shots_v1", JSON.stringify(savedRapShots.slice(0, 600))); } catch {}
+}
+
+// Club palette for My Bag Driving Range
+const CLUB_COLORS = {
+  DR: "#ff5a36", "3W": "#ff8826", "3H": "#ffba2e",
+  "4i": "#e5e047", "5i": "#9ce04a", "6i": "#4ad97a", "7i": "#28d4b8",
+  "8i": "#32b6f0", "9i": "#5892ff", PW: "#927aff", GW: "#c974ff",
+  "54": "#f46fd4", "58": "#ff789c", "54P": "#f7a4c6", "58P": "#ffc0cb",
+};
+const CLUB_GROUP = id => (["DR","3W","3H"].includes(id) ? "long" : (["4i","5i","6i","7i","8i","9i"].includes(id) ? "mid" : "wedge"));
+let rangeOpen = false, rangeTab = "disp", rangeGrp = "all", rangeSolo = null, rangeShowBad = true;
+
+function parseCsvLine(line) {
+  const out = []; let cur = "", inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') { if (inQ && line[i+1] === '"') { cur += '"'; i++; } else inQ = !inQ; }
+    else if (ch === ',' && !inQ) { out.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function mapRapsodoClub(raw) {
+  if (!raw) return null;
+  const s = String(raw).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s === "dr" || s.includes("driver") || s === "1w" || s === "1wood") return "DR";
+  if (s === "3w" || s.includes("3wood")) return "3W";
+  if (s === "3h" || s.includes("3hyb") || s.includes("hybrid3") || s === "hyb3" || s === "hybrid") return "3H";
+  if (s === "4i" || s.includes("4iron") || s === "i4") return "4i";
+  if (s === "5i" || s.includes("5iron") || s === "i5") return "5i";
+  if (s === "6i" || s.includes("6iron") || s === "i6") return "6i";
+  if (s === "7i" || s.includes("7iron") || s === "i7") return "7i";
+  if (s === "8i" || s.includes("8iron") || s === "i8") return "8i";
+  if (s === "9i" || s.includes("9iron") || s === "i9") return "9i";
+  if (s === "pw" || s.includes("pitch") || s === "46" || s === "48") return "PW";
+  if (s === "gw" || s === "aw" || s.includes("gap") || s.includes("approach") || s === "50" || s === "52") return "GW";
+  if (s.includes("54") || s === "sw" || s.includes("sand")) return s.includes("10") ? "54P" : "54";
+  if (s.includes("58") || s.includes("60") || s === "lw" || s.includes("lob")) return s.includes("10") ? "58P" : "58";
+  return null;
+}
+
+function parseSignedSide(raw) {
+  if (raw === undefined || raw === null || raw === "") return NaN;
+  const str = String(raw).trim().toUpperCase();
+  const num = parseFloat(str.replace(/[^0-9.\-+]/g, ""));
+  if (!Number.isFinite(num)) return NaN;
+  if (str.includes("L") && !str.includes("R")) return -Math.abs(num);
+  if (str.includes("R") && !str.includes("L")) return Math.abs(num);
+  return num; // standard signed (- = Left, + = Right)
+}
+
+function parseRapsodoCSV(text) {
+  const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+  if (lines.length < 2) return [];
+  // Find header row (Rapsodo sometimes has 1-2 metadata lines before column headers!)
+  let hdrIdx = 0;
+  for (let i = 0; i < Math.min(8, lines.length); i++) {
+    const low = lines[i].toLowerCase();
+    if ((low.includes("club") || low.includes("carry")) && (low.includes("total") || low.includes("side") || low.includes("carry"))) {
+      hdrIdx = i; break;
+    }
+  }
+  const hdrs = parseCsvLine(lines[hdrIdx]).map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const findCol = (...pats) => hdrs.findIndex(h => pats.some(p => h === p || h.includes(p)));
+
+  const cClub  = findCol("clubtype", "clubname", "club");
+  const cTotal = findCol("totaldistance", "totalyds", "total");
+  const cCarry = findCol("carrydistance", "carryyds", "carry");
+  const cSide  = findCol("sidetotal", "sidecarry", "carryside", "sidedistance", "offline", "lateral", "side");
+  const cApex  = findCol("apex", "maxheight", "height");
+  const cSmash = findCol("smashfactor", "smash");
+
+  if (cClub < 0 || (cTotal < 0 && cCarry < 0)) return [];
+  const shots = [];
+  for (let i = hdrIdx + 1; i < lines.length; i++) {
+    const cols = parseCsvLine(lines[i]);
+    if (cols.length <= cClub) continue;
+    const cid = mapRapsodoClub(cols[cClub]);
+    if (!cid) continue;
+    const carry = cCarry >= 0 ? parseFloat(cols[cCarry]) : NaN;
+    const total = cTotal >= 0 ? parseFloat(cols[cTotal]) : carry;
+    const dist = Number.isFinite(total) && total > 5 ? total : carry;
+    if (!Number.isFinite(dist) || dist < 15) continue;
+    const side = cSide >= 0 ? parseSignedSide(cols[cSide]) : 0;
+    const apex = cApex >= 0 ? parseFloat(cols[cApex]) : NaN;
+    const smash = cSmash >= 0 ? parseFloat(cols[cSmash]) : NaN;
+    shots.push({
+      cid, dist,
+      carry: Number.isFinite(carry) ? carry : dist,
+      side: Number.isFinite(side) ? side : 0,
+      apex: Number.isFinite(apex) ? apex : NaN,
+      smash: Number.isFinite(smash) ? smash : NaN,
+    });
+  }
+  return shots;
+}
+
+function quantile(sorted, q) {
+  if (!sorted.length) return 0;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+function computeRapsodoStats(shots, mode = "std") {
+  const byClub = {};
+  for (const s of shots) {
+    if (!byClub[s.cid]) byClub[s.cid] = [];
+    byClub[s.cid].push(s);
+  }
+  // Outlier thresholds by filter mode
+  const cfg = mode === "strict"
+    ? { minDistFrac: 0.78, madK: 1.8, maxSideFrac: 0.24, qLo: 0.125, qHi: 0.875, minSmash: 1.16 }
+    : mode === "loose"
+      ? { minDistFrac: 0.52, madK: 3.0, maxSideFrac: 0.40, qLo: 0.08, qHi: 0.92, minSmash: 0.98 }
+      : { minDistFrac: 0.66, madK: 2.2, maxSideFrac: 0.30, qLo: 0.10, qHi: 0.90, minSmash: 1.08 };
+
+  const results = [];
+  for (const c of bag) {
+    const arr = byClub[c.id];
+    if (!arr || arr.length < 2) continue;
+    const dAll = arr.map(s => s.dist).sort((a,b) => a - b);
+    // Use upper-60% median reference so a cluster of topped balls doesn't drag the baseline down!
+    const refDist = quantile(dAll, 0.62);
+    const sAll = arr.map(s => s.side).sort((a,b) => a - b);
+    const refSide = quantile(sAll, 0.50);
+
+    // Stage 1: Hard physical mishit filter (throws out tops, chunks, hosel shanks, low-smash skulls)
+    const stage1 = arr.filter(s => {
+      if (s.dist < refDist * cfg.minDistFrac) return false;
+      if (s.dist > refDist * 1.28) return false;
+      if (Math.abs(s.side) > Math.max(38, refDist * cfg.maxSideFrac)) return false;
+      if (Number.isFinite(s.smash) && c.yds >= 135 && s.smash < cfg.minSmash) return false;
+      return true;
+    });
+    const base = stage1.length >= 3 ? stage1 : arr;
+
+    // Stage 2: Robust MAD (Median Absolute Deviation) trim in both distance & lateral direction
+    const d1 = base.map(s => s.dist).sort((a,b) => a - b);
+    const s1 = base.map(s => s.side).sort((a,b) => a - b);
+    const medD = quantile(d1, 0.5), medS = quantile(s1, 0.5);
+    const madD = Math.max(4.5, quantile(d1.map(v => Math.abs(v - medD)).sort((a,b)=>a-b), 0.5) * 1.4826);
+    const madS = Math.max(4.0, quantile(s1.map(v => Math.abs(v - medS)).sort((a,b)=>a-b), 0.5) * 1.4826);
+
+    const clean = base.filter(s => Math.abs(s.dist - medD) <= cfg.madK * madD && Math.abs(s.side - medS) <= cfg.madK * madS);
+    const kept = clean.length >= 2 ? clean : base;
+    const tossed = arr.length - kept.length;
+
+    const kd = kept.map(s => s.dist).sort((a,b) => a - b);
+    const kc = kept.map(s => s.carry).sort((a,b) => a - b);
+    const ks = kept.map(s => s.side).sort((a,b) => a - b);
+
+    const yds = Math.round(quantile(kd, 0.50));
+    const carry = Math.round(quantile(kc, 0.50));
+    const pLoS = quantile(ks, cfg.qLo);
+    const pHiS = quantile(ks, cfg.qHi);
+    // Miss window left & right relative to aim line (8 of 10 shots finish inside [mL left .. mR right])
+    const mL = Math.max(2, Math.round(-Math.min(-2, pLoS)));
+    const mR = Math.max(2, Math.round(Math.max(2, pHiS)));
+    const dy = Math.max(3, Math.min(18, Math.round(0.5 * (quantile(kd, cfg.qHi) - quantile(kd, cfg.qLo)))));
+    // Save bias (median clean lateral offset: + = right, - = left) for smart recommendations!
+    const bias = Number(quantile(ks, 0.50).toFixed(1));
+    const cut = Number(Math.max(-8, Math.min(8, -bias * 0.25)).toFixed(1));
+
+    const apexVals = kept.map(s => s.apex).filter(Number.isFinite);
+    const apex = apexVals.length ? Math.max(14, Math.min(42, Math.round(quantile(apexVals.sort((a,b)=>a-b), 0.5) * 0.85))) : c.apex;
+
+    const keptSet = new Set(kept);
+    const labeled = arr.map(s => ({ cid: s.cid, dist: Math.round(s.dist), carry: Math.round(s.carry), side: Number(s.side.toFixed(1)), apex: Number.isFinite(s.apex) ? Math.round(s.apex) : null, tossed: !keptSet.has(s) }));
+    results.push({ id: c.id, short: c.short, name: c.name, yds, carry, mL, mR, dy, bias, cut, apex, nClean: kept.length, nTossed: tossed, total: arr.length, labeled });
+  }
+  return results;
+}
+
+function buildSmartBagRecs() {
+  const recs = [];
+  const cleanShots = savedRapShots.filter(s => !s.tossed);
+  const badShots = savedRapShots.filter(s => s.tossed);
+
+  if (rangeSolo) {
+    const c = bag.find(x => x.id === rangeSolo);
+    if (c) {
+      const bias = typeof c.bias === "number" ? c.bias : Math.round(0.5 * (c.mR - c.mL));
+      const aimTip = Math.abs(bias) >= 4
+        ? (bias > 0 ? `Aim ${Math.round(bias)}y left of target (clean shots finish right).` : `Aim ${Math.round(-bias)}y right of target (clean shots pull left).`)
+        : "Aim straight at target — centered dispersion.";
+      const span = c.mL + c.mR;
+      const spreadTip = span >= 34 ? "Wide right miss — save for open fairways." : (span <= 16 ? "Tight scoring club — attack flag side." : "Solid fairway/green dispersion.");
+      recs.push(`💡 <strong style="color:#ffd66b;">${c.name}:</strong> ${aimTip} ${spreadTip}`);
+      if (c.nTossed) recs.push(`<span style="color:#ff9c94;">Filtered ${c.nTossed} mishit${c.nTossed>1?"s":""} out of ${c.nClean+c.nTossed} Rapsodo swings.</span>`);
+    }
+  } else {
+    // Bag-wide smart recommendations from clean strikes!
+    const dr = bag.find(x => x.id === "DR"), h3 = bag.find(x => x.id === "3H");
+    if (dr && h3) {
+      const drSpan = dr.mL + dr.mR, h3Span = h3.mL + h3.mR;
+      const drBias = typeof dr.bias === "number" ? dr.bias : Math.round(0.5*(dr.mR - dr.mL));
+      if (drBias >= 6) recs.push(`🎯 <strong>Driver aim:</strong> Start ~${Math.round(drBias)}y left of center (${dr.mL}L–${dr.mR}R).`);
+      if (drSpan > h3Span + 10) recs.push(`⛳ <strong>Tight tees:</strong> 3H is ${drSpan - h3Span}y tighter than DR (${h3Span}y vs ${drSpan}y spread) — auto-preferred on narrow holes.`);
+    }
+    // Check iron pull bias from clean Rapsodo strikes
+    const ironShots = cleanShots.filter(s => CLUB_GROUP(s.cid) === "mid");
+    if (ironShots.length >= 4) {
+      const medIr = quantile(ironShots.map(s => s.side).sort((a,b)=>a-b), 0.5);
+      if (medIr <= -3.5) recs.push(`🧭 <strong>Iron tendency:</strong> Clean irons average ${Math.abs(medIr).toFixed(1)}y left — favor right of left hazards.`);
+      else if (medIr >= 4.0) recs.push(`🧭 <strong>Iron tendency:</strong> Clean irons average ${medIr.toFixed(1)}y right — aim slightly left of right trouble.`);
+    }
+    // Check bag gapping anomalies across main clubs
+    const mainBag = bag.filter(c => c.id !== "54P" && c.id !== "58P");
+    for (let i = 0; i < mainBag.length - 1; i++) {
+      const gap = mainBag[i].yds - mainBag[i+1].yds;
+      if (gap >= 24 && i > 0) { recs.push(`📏 <strong>Gap alert:</strong> ${gap}y jump between ${mainBag[i].short} (${mainBag[i].yds}y) &amp; ${mainBag[i+1].short} (${mainBag[i+1].yds}y).`); break; }
+      if (gap <= 6 && gap >= 0) { recs.push(`📏 <strong>Overlap:</strong> ${mainBag[i].short} (${mainBag[i].yds}y) &amp; ${mainBag[i+1].short} (${mainBag[i+1].yds}y) only ${gap}y apart.`); break; }
+    }
+    if (badShots.length) {
+      recs.push(`<span style="color:#9cf2be;">✓ Based on ${cleanShots.length} clean Rapsodo strikes (${badShots.length} tops/shanks thrown out).</span>`);
+    }
+  }
+  return recs.join("<br>");
+}
+
+// Render Full-Screen My Bag Driving Range (Downrange Dispersion OR Side-Profile Flight Trajectories)
+function drawBagRange() {
+  const modal = document.getElementById("range-modal");
+  modal.classList.toggle("show", rangeOpen);
+  if (!rangeOpen) return;
+
+  const rcv = document.getElementById("rng-cv");
+  const wrap = rcv.parentElement;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = wrap.clientWidth || 355, h = wrap.clientHeight || 420;
+  if (rcv.width !== Math.floor(w * dpr) || rcv.height !== Math.floor(h * dpr)) {
+    rcv.width = Math.floor(w * dpr); rcv.height = Math.floor(h * dpr);
+  }
+  const g = rcv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const visibleClubs = bag.filter(c => {
+    if (c.id === "54P" || c.id === "58P") return rangeGrp === "wedge" || rangeSolo === c.id;
+    if (rangeSolo) return c.id === rangeSolo;
+    if (rangeGrp === "all") return true;
+    return CLUB_GROUP(c.id) === rangeGrp;
+  });
+  const visSet = new Set(visibleClubs.map(c => c.id));
+  const shotsVis = savedRapShots.filter(s => visSet.has(s.cid));
+  const nClean = shotsVis.filter(s => !s.tossed).length, nBad = shotsVis.filter(s => s.tossed).length;
+  document.getElementById("rng-stat-txt").textContent = savedRapShots.length
+    ? `${nClean} clean · ${nBad} tossed`
+    : "Card estimates (import CSV for strikes)";
+  document.getElementById("rng-recs").innerHTML = buildSmartBagRecs();
+
+  // Render club filter chips
+  const chipsEl = document.getElementById("rng-chips");
+  const grpClubs = bag.filter(c => (c.id !== "54P" && c.id !== "58P") || rangeGrp === "wedge");
+  chipsEl.innerHTML = grpClubs.map(c => {
+    const col = CLUB_COLORS[c.id] || "#ffd66b";
+    const dim = rangeSolo && rangeSolo !== c.id;
+    const active = rangeSolo === c.id;
+    return `<button class="rc-chip${dim ? " dim" : ""}" data-rclub="${c.id}" style="${active ? `border-color:${col};background:rgba(255,255,255,0.16);` : ""}"><span class="rc-dot" style="background:${col};"></span>${c.short} ${c.yds}y</button>`;
+  }).join("");
+  chipsEl.querySelectorAll("[data-rclub]").forEach(b => b.addEventListener("click", () => {
+    const id = b.dataset.rclub;
+    rangeSolo = rangeSolo === id ? null : id;
+    drawBagRange();
+  }));
+
+  if (rangeTab === "disp") {
+    // --- DOWNRANGE OVERHEAD DRIVING RANGE ---
+    const maxYds = rangeGrp === "wedge" ? 165 : (rangeGrp === "mid" ? 245 : 300);
+    const maxSide = rangeGrp === "wedge" ? 36 : 55;
+    const padL = 34, padR = 12, padT = 18, padB = 30;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const sx = side => padL + pw * 0.5 + (side / maxSide) * (pw * 0.48);
+    const sy = dist => padT + ph - (dist / maxYds) * ph;
+
+    // Lush alternating mowed driving range turf stripes
+    g.fillStyle = "#1c3c24"; g.fillRect(0, 0, w, h);
+    const stripeStep = maxYds > 200 ? 25 : 20;
+    for (let d = 0; d < maxYds; d += stripeStep) {
+      const y1 = sy(Math.min(maxYds, d + stripeStep)), y0 = sy(d);
+      g.fillStyle = (Math.floor(d / stripeStep) % 2 === 0) ? "#234a2c" : "#1d4026";
+      g.fillRect(padL, y1, pw, y0 - y1);
+    }
+
+    // Distance rings & subtle L/R dispersion gridlines
+    const stepD = maxYds > 200 ? 50 : 25;
+    g.font = "700 10px -apple-system, sans-serif";
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (let d = stepD; d <= maxYds; d += stepD) {
+      const y = sy(d);
+      g.strokeStyle = "rgba(255,255,255,0.16)"; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(padL, y); g.lineTo(w - padR, y); g.stroke();
+      g.fillStyle = "rgba(255,255,255,0.68)"; g.fillText(`${d}y`, padL - 5, y);
+      // Little range target flag on centerline every 50y
+      if (d % 50 === 0 && d < maxYds) {
+        const cx = sx(0);
+        g.strokeStyle = "rgba(255,255,255,0.55)"; g.lineWidth = 1.2;
+        g.beginPath(); g.moveTo(cx, y); g.lineTo(cx, y - 9); g.stroke();
+        g.fillStyle = "#ffd66b";
+        g.beginPath(); g.moveTo(cx, y - 9); g.lineTo(cx + 6, y - 6.5); g.lineTo(cx, y - 4); g.closePath(); g.fill();
+      }
+    }
+    // L/R corridor lines (every 10y or 20y)
+    const stepS = maxSide > 40 ? 20 : 10;
+    g.textAlign = "center"; g.textBaseline = "top";
+    for (let s = -stepS * 2; s <= stepS * 2; s += stepS) {
+      const x = sx(s);
+      if (x < padL || x > w - padR) continue;
+      g.strokeStyle = s === 0 ? "rgba(255,255,255,0.38)" : "rgba(255,255,255,0.10)";
+      g.setLineDash(s === 0 ? [5, 5] : []);
+      g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ph); g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = "rgba(255,255,255,0.58)";
+      g.fillText(s === 0 ? "AIM" : (s < 0 ? `${Math.abs(s)}L` : `${s}R`), x, padT + ph + 6);
+    }
+
+    // Teeing mat at bottom center
+    g.fillStyle = "#3a6e42"; g.strokeStyle = "#8ef2b8"; g.lineWidth = 1.4;
+    g.fillRect(sx(0) - 16, sy(0) - 4, 32, 8); g.strokeRect(sx(0) - 16, sy(0) - 4, 32, 8);
+
+    // Draw each club's 8-of-10 dispersion oval + label
+    for (const c of visibleClubs) {
+      const col = CLUB_COLORS[c.id] || "#ffd66b";
+      const cxSide = 0.5 * (c.mR - c.mL);
+      const rxPx = Math.max(4, (0.5 * (c.mL + c.mR) / maxSide) * (pw * 0.48));
+      const ryPx = Math.max(4, (c.dy / maxYds) * ph);
+      const ox = sx(cxSide), oy = sy(c.yds);
+      g.save();
+      g.beginPath(); g.ellipse(ox, oy, rxPx, ryPx, 0, 0, Math.PI * 2);
+      g.fillStyle = col + "2c"; g.fill();
+      g.strokeStyle = col; g.lineWidth = rangeSolo === c.id ? 2.4 : 1.5; g.stroke();
+      // Center dot + club label
+      g.beginPath(); g.arc(ox, oy, 2.5, 0, Math.PI * 2); g.fillStyle = col; g.fill();
+      g.font = "800 10px -apple-system, sans-serif";
+      g.textAlign = "left"; g.textBaseline = "middle";
+      g.fillStyle = "#fff";
+      const lx = Math.min(w - padR - 32, ox + rxPx + 4);
+      g.fillText(c.short, lx, oy);
+      g.restore();
+    }
+
+    // Plot individual Rapsodo strikes (clean glowing dots + optional red X for thrown-out shanks/tops!)
+    for (const s of shotsVis) {
+      if (s.tossed && !rangeShowBad) continue;
+      const px = Math.max(padL + 3, Math.min(w - padR - 3, sx(s.side)));
+      const py = Math.max(padT + 3, Math.min(padT + ph - 3, sy(s.dist)));
+      if (s.tossed) {
+        g.strokeStyle = "#ff4b42"; g.lineWidth = 1.6;
+        g.beginPath(); g.moveTo(px-3.5, py-3.5); g.lineTo(px+3.5, py+3.5); g.moveTo(px+3.5, py-3.5); g.lineTo(px-3.5, py+3.5); g.stroke();
+      } else {
+        const col = CLUB_COLORS[s.cid] || "#fff";
+        g.beginPath(); g.arc(px, py, rangeSolo ? 3.6 : 2.7, 0, Math.PI * 2);
+        g.fillStyle = col; g.fill();
+        g.strokeStyle = "#0e151a"; g.lineWidth = 0.8; g.stroke();
+      }
+    }
+
+    // If soloing one club, show its crisp stat callout at top-left
+    if (rangeSolo) {
+      const c = bag.find(x => x.id === rangeSolo);
+      if (c) {
+        g.fillStyle = "rgba(12,20,28,0.88)"; g.fillRect(padL + 6, padT + 4, pw - 12, 24);
+        g.font = "700 11px -apple-system, sans-serif"; g.fillStyle = "#ffd66b";
+        g.textAlign = "left"; g.textBaseline = "middle";
+        g.fillText(`${c.name}: ${c.yds}y · Window ${c.mL}L–${c.mR}R (±${c.dy}y)`, padL + 12, padT + 16);
+      }
+    }
+  } else {
+    // --- SIDE-PROFILE FLIGHT TRAJECTORIES & APEX HEIGHTS ---
+    const maxYds = rangeGrp === "wedge" ? 160 : (rangeGrp === "mid" ? 240 : 290);
+    const maxFt = 130;
+    const padL = 36, padR = 14, padT = 18, padB = 30;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const sx = d => padL + (d / maxYds) * pw;
+    const sy = ft => padT + ph - (ft / maxFt) * ph;
+
+    // Sky-to-turf gradient backdrop
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, "#12263c"); bg.addColorStop(0.75, "#234a6e"); bg.addColorStop(1, "#1e3e26");
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.fillStyle = "#265230"; g.fillRect(0, sy(0), w, h - sy(0));
+
+    // Horizontal height lines (30, 60, 90, 120 ft)
+    g.font = "700 10px -apple-system, sans-serif";
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (let ft = 30; ft <= 120; ft += 30) {
+      const y = sy(ft);
+      g.strokeStyle = "rgba(255,255,255,0.12)"; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(padL, y); g.lineTo(w - padR, y); g.stroke();
+      g.fillStyle = "rgba(255,255,255,0.62)"; g.fillText(`${ft} ft`, padL - 5, y);
+    }
+    // Vertical distance ticks every 50y
+    const stepD = maxYds > 200 ? 50 : 25;
+    g.textAlign = "center"; g.textBaseline = "top";
+    for (let d = 0; d <= maxYds; d += stepD) {
+      const x = sx(d);
+      g.strokeStyle = "rgba(255,255,255,0.10)";
+      g.beginPath(); g.moveTo(x, padT); g.lineTo(x, sy(0)); g.stroke();
+      g.fillStyle = "rgba(255,255,255,0.65)"; g.fillText(`${d}y`, x, sy(0) + 6);
+    }
+
+    // Draw each club's smooth aerodynamic carry arc + rollout segment + apex height
+    for (const c of visibleClubs) {
+      const col = CLUB_COLORS[c.id] || "#ffd66b";
+      const clubShots = savedRapShots.filter(s => s.cid === c.id && !s.tossed);
+      const medCarry = clubShots.length ? Math.round(quantile(clubShots.map(s=>s.carry).sort((a,b)=>a-b), 0.5)) : Math.round(c.yds * (c.yds > 200 ? 0.94 : 0.97));
+      const apexVals = clubShots.map(s => s.apex).filter(v => v && v > 15);
+      const peakFt = apexVals.length ? Math.round(quantile(apexVals.sort((a,b)=>a-b), 0.5)) : Math.round(c.apex * 3.15);
+
+      g.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const t = i / 40;
+        const d = medCarry * t;
+        // Realistic golf trajectory: steeper descent after apex (~62% of carry)
+        const hFt = peakFt * Math.sin(Math.pow(t, 0.78) * Math.PI);
+        const px = sx(d), py = sy(hFt);
+        if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+      }
+      g.strokeStyle = col; g.lineWidth = rangeSolo === c.id ? 2.8 : 1.7; g.stroke();
+
+      // Rollout line from carry -> total
+      if (c.yds > medCarry) {
+        g.strokeStyle = col; g.setLineDash([3, 3]); g.lineWidth = 1.6;
+        g.beginPath(); g.moveTo(sx(medCarry), sy(0)); g.lineTo(sx(c.yds), sy(0)); g.stroke();
+        g.setLineDash([]);
+      }
+      // Landing dot & club label at apex
+      const ax = sx(medCarry * 0.58), ay = sy(peakFt);
+      g.beginPath(); g.arc(sx(c.yds), sy(0), 2.8, 0, Math.PI * 2); g.fillStyle = col; g.fill();
+      g.font = "800 9.5px -apple-system, sans-serif"; g.fillStyle = col;
+      g.textAlign = "center"; g.textBaseline = "bottom";
+      g.fillText(`${c.short}`, ax, ay - 3);
+    }
+
+    // Plot tossed low-trajectory tops/shanks as faint red low arcs if checked
+    if (rangeShowBad) {
+      for (const s of shotsVis) {
+        if (!s.tossed) continue;
+        const pk = s.apex && s.apex > 5 ? s.apex : 20;
+        g.beginPath();
+        for (let i = 0; i <= 20; i++) {
+          const t = i / 20;
+          const px = sx(s.carry * t), py = sy(pk * Math.sin(t * Math.PI));
+          if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+        }
+        g.strokeStyle = "rgba(255,75,66,0.45)"; g.setLineDash([3, 4]); g.lineWidth = 1.2; g.stroke();
+        g.setLineDash([]);
+      }
+    }
+  }
+}
+
+function renderRapsodoPreview() {
+  const mode = document.getElementById("rap-strict").value;
+  rapComputed = computeRapsodoStats(rapRawShots, mode);
+  const totIn = rapRawShots.length;
+  const totClean = rapComputed.reduce((s, r) => s + r.nClean, 0);
+  const totTossed = rapComputed.reduce((s, r) => s + r.nTossed, 0);
+  document.getElementById("rap-summary").innerHTML =
+    `<strong style="color:#6ee7a0;">${totClean} clean shots</strong> · <span style="color:#ff9c94;">${totTossed} bad shots tossed</span> (${totIn} total · ${rapComputed.length} clubs)`;
+  const tbl = document.getElementById("rap-tbl");
+  tbl.innerHTML = `<tr><th>Club</th><th>Yds</th><th>Miss L–R</th><th>±Depth</th><th>Kept</th></tr>` +
+    rapComputed.map(r => `<tr><td><strong>${r.short}</strong></td><td style="color:#ffd66b;">${r.yds}y</td><td>${r.mL}L–${r.mR}R</td><td>±${r.dy}y</td><td style="color:#9cf2be;">${r.nClean}/${r.total}</td></tr>`).join("");
+  document.getElementById("rap-preview").style.display = rapComputed.length ? "block" : "none";
+}
+
+function generateSampleRapsodoCSV() {
+  // Realistic MLM2PRO session matching Tyler's profile (12.9 with iron pulls, Driver cuts, + 2 shanks & 2 topped Drivers!)
+  return [
+    "Club Type,Carry Distance,Total Distance,Side Carry,Apex,Smash Factor",
+    "Driver,240,256,14.2 R,88,1.44","Driver,244,261,8.5 R,91,1.46","Driver,236,249,24.0 R,84,1.41",
+    "Driver,242,258,4.1 L,90,1.45","Driver,238,252,19.5 R,86,1.42","Driver,247,264,11.0 R,92,1.47",
+    "Driver,234,248,29.5 R,82,1.40","Driver,241,255,6.8 L,89,1.44","Driver,239,254,16.4 R,87,1.43",
+    "Driver,92,118,38.0 R,18,0.88","Driver,104,129,44.2 R,22,0.92",
+    "3 Hybrid,211,220,7.5 R,84,1.38","3 Hybrid,208,217,4.2 L,82,1.37","3 Hybrid,214,223,14.8 R,86,1.39",
+    "3 Hybrid,206,215,9.1 L,80,1.36","3 Hybrid,212,221,11.2 R,85,1.38","3 Hybrid,209,218,6.4 R,83,1.37",
+    "3 Hybrid,112,126,28.0 R,26,0.95",
+    "7 Iron,162,167,5.2 L,88,1.33","7 Iron,158,163,8.4 L,85,1.31","7 Iron,165,170,4.5 R,90,1.34",
+    "7 Iron,160,165,3.1 L,87,1.32","7 Iron,163,168,7.2 R,89,1.33","7 Iron,159,164,6.6 L,86,1.31",
+    "7 Iron,48,54,42.0 R,19,0.74",
+    "PW,122,126,3.8 L,92,1.24","PW,124,129,2.5 R,94,1.25","PW,119,123,6.1 L,90,1.23",
+    "PW,121,126,4.8 R,91,1.24","PW,123,128,1.9 L,93,1.25","PW,55,61,39.0 R,24,0.78"
+  ].join("\n");
 }
 
 let roundData = {}; // { [holeNum]: { score, putts, teeClub, fir, appClub, gir } }
@@ -1822,7 +2339,11 @@ function updateCaddieCard() {
 
     const baseLine = (PLAN.isPar3 ? m.teeTxt : (m.appTxt || m.headline));
     const gpsRow = isGps ? `<div style="color:#8cd0ff;font-weight:700;margin-bottom:4px;">F ${PLAN.gpsFront}y · M ${PLAN.gpsMid}y · B ${PLAN.gpsBack}y ${GPS.demo ? "(Test Spot)" : ""}</div>` : "";
+    const biasTip = (typeof club.bias === "number" && Math.abs(club.bias) >= 3.5)
+      ? `<span class="cad-chip" style="background:rgba(146,122,255,0.28);color:#d8ccff;">📊 Rapsodo ${club.short}: aim ${Math.round(Math.abs(club.bias))}y ${club.bias > 0 ? "L" : "R"} (${club.mL}L–${club.mR}R)</span>`
+      : "";
     body = `${gpsRow}<div><strong>${baseLine}</strong> Green tilts <strong>${m.tilt.toLowerCase()}</strong>. ${pinAdvice} ${posture}</div>`;
+    if (biasTip) chips.push(biasTip);
     if (windTip) chips.push(`<span class="cad-chip wind">🌬 ${windTip}</span>`);
     chips.push(`<span class="cad-chip avoid">✕ Avoid: ${m.avoid}</span>`);
     chips.push(`<span class="cad-chip bail">✓ Bailout: ${m.bailout}</span>`);
@@ -1834,6 +2355,9 @@ function updateCaddieCard() {
     const missTxt = `Miss window ${tc.mL}L–${tc.mR}R.`;
     const layTxt = PLAN.isPar5 && m.layupTxt ? ` Next: ${m.layupTxt}` : ` Sets up ${ac.name} (${PLAN.remYds}y, plays ${PLAN.playsYds}y).`;
     body = `<div><strong>${m.teeTxt}</strong> ${missTxt}${layTxt}</div>`;
+    if (typeof tc.bias === "number" && Math.abs(tc.bias) >= 4) {
+      chips.push(`<span class="cad-chip" style="background:rgba(146,122,255,0.28);color:#d8ccff;">📊 Rapsodo ${tc.short}: aim ${Math.round(Math.abs(tc.bias))}y ${tc.bias > 0 ? "L" : "R"} (${tc.nClean} clean)</span>`);
+    }
     if (windTip) chips.push(`<span class="cad-chip wind">🌬 ${windTip}</span>`);
     chips.push(`<span class="cad-chip avoid">✕ ${m.avoid}</span>`);
     if (m.tag === "scoring") chips.push(`<span class="cad-chip bail">✓ Scoring hole</span>`);
@@ -2523,8 +3047,94 @@ document.getElementById("toggle-bag").addEventListener("click", e => {
   e.currentTarget.textContent = show ? "▴ Hide Full Bag" : "▾ Customize Full Bag (15 clubs)";
 });
 document.getElementById("reset-bag").addEventListener("click", () => {
-  bag = DEFAULT_BAG.map(c => ({ ...c })); delete holeTeeChoice[activeHoleNum]; saveBag(); renderClubPicker(); applyPlanChange(false);
+  bag = DEFAULT_BAG.map(c => ({ ...c })); delete holeTeeChoice[activeHoleNum]; savedRapShots = [];
+  saveBag(); saveRapShots(); renderClubPicker(); applyPlanChange(false);
+  document.getElementById("rap-preview").style.display = "none";
+  document.getElementById("rap-summary").textContent = "Reset to yardage card defaults. Import Rapsodo CSV anytime.";
 });
+
+// My Bag Driving Range Visualizer bindings
+document.getElementById("open-range").addEventListener("click", () => {
+  closeAllSheets(); rangeOpen = true; drawBagRange();
+});
+document.getElementById("rng-close").addEventListener("click", () => {
+  rangeOpen = false; drawBagRange();
+});
+document.querySelectorAll("[data-rtab]").forEach(b => b.addEventListener("click", () => {
+  rangeTab = b.dataset.rtab;
+  document.querySelectorAll("[data-rtab]").forEach(x => x.classList.toggle("active", x === b));
+  drawBagRange();
+}));
+document.querySelectorAll("[data-rgrp]").forEach(b => b.addEventListener("click", () => {
+  rangeGrp = b.dataset.rgrp; rangeSolo = null;
+  document.querySelectorAll("[data-rgrp]").forEach(x => x.classList.toggle("active", x === b));
+  drawBagRange();
+}));
+document.getElementById("rng-show-bad").addEventListener("change", e => {
+  rangeShowBad = e.target.checked; drawBagRange();
+});
+document.getElementById("rap-file-rng").addEventListener("change", async e => {
+  const files = [...(e.target.files || [])];
+  if (!files.length) return;
+  let all = [];
+  for (const f of files) all = all.concat(parseRapsodoCSV(await f.text()));
+  e.target.value = "";
+  if (!all.length) return;
+  rapRawShots = all;
+  rapComputed = computeRapsodoStats(rapRawShots, document.getElementById("rap-strict").value);
+  applyComputedRapsodo();
+  drawBagRange();
+});
+
+function applyComputedRapsodo() {
+  if (!rapComputed.length) return;
+  const newLabeled = [];
+  for (const r of rapComputed) {
+    const c = bag.find(x => x.id === r.id);
+    if (!c) continue;
+    c.yds = Math.max(c.min, Math.min(c.max, r.yds));
+    c.mL = r.mL; c.mR = r.mR; c.dy = r.dy; c.bias = r.bias; c.cut = r.cut; c.apex = r.apex;
+    c.nClean = r.nClean; c.nTossed = r.nTossed;
+    if (r.labeled) newLabeled.push(...r.labeled);
+  }
+  savedRapShots = newLabeled;
+  saveBag(); saveRapShots();
+  renderClubPicker();
+  applyPlanChange(false);
+  document.getElementById("rap-preview").style.display = "none";
+  document.getElementById("rap-summary").innerHTML =
+    `<strong style="color:#6ee7a0;">Applied ${rapComputed.length} clubs from Rapsodo!</strong> All 3D ovals &amp; Driving Range updated.`;
+}
+
+// Rapsodo CSV File Upload + Demo + Apply handlers
+document.getElementById("rap-file").addEventListener("change", async e => {
+  const files = [...(e.target.files || [])];
+  if (!files.length) return;
+  let all = [];
+  for (const f of files) {
+    const txt = await f.text();
+    all = all.concat(parseRapsodoCSV(txt));
+  }
+  e.target.value = "";
+  if (!all.length) {
+    document.getElementById("rap-summary").innerHTML = `<span style="color:#ff9c94;">No Rapsodo shots recognized. Make sure CSV has Club, Carry/Total, and Side columns.</span>`;
+    document.getElementById("rap-preview").style.display = "none";
+    return;
+  }
+  rapRawShots = all;
+  renderRapsodoPreview();
+});
+document.getElementById("btn-rap-sample").addEventListener("click", () => {
+  rapRawShots = parseRapsodoCSV(generateSampleRapsodoCSV());
+  renderRapsodoPreview();
+});
+document.getElementById("rap-strict").addEventListener("change", () => {
+  if (rapRawShots.length) renderRapsodoPreview();
+});
+document.getElementById("rap-cancel").addEventListener("click", () => {
+  document.getElementById("rap-preview").style.display = "none";
+});
+document.getElementById("rap-apply").addEventListener("click", applyComputedRapsodo);
 
 document.getElementById("btn-wind").addEventListener("click", () => toggleSheet("wind-sheet"));
 document.getElementById("close-wind").addEventListener("click", () => closeAllSheets());
@@ -2663,5 +3273,19 @@ window.__utgc = {
   setMeasure: (x, z) => { measurePt = [x, z]; updateToolPill(); },
   setPuttBall: (x, z) => { puttMode = true; puttBall = [x, z]; computePuttRead(); updateToolPill(); },
   setSun: v => { sunOpen = !!v; updateSunHUD(); },
+  runRapsodoDemo: () => {
+    toggleSheet("club-sheet");
+    rapRawShots = parseRapsodoCSV(generateSampleRapsodoCSV());
+    renderRapsodoPreview();
+    return rapComputed;
+  },
+  applyRapsodoDemo: () => {
+    applyComputedRapsodo();
+  },
+  openRange: (tab = "disp") => {
+    closeAllSheets(); rangeOpen = true; rangeTab = tab;
+    document.querySelectorAll("[data-rtab]").forEach(x => x.classList.toggle("active", x.dataset.rtab === tab));
+    drawBagRange();
+  },
 };
 })();

@@ -217,6 +217,36 @@
   }
   .sun-bot { display: flex; gap: 10px; width: 100%; max-width: 380px; margin: 0 auto; }
 
+  /* Full-Screen My Bag Driving Range Visualizer */
+  .range-modal {
+    position: absolute; inset: 0; z-index: 46; background: #0f1b26; color: #f4f2ec;
+    display: none; flex-direction: column;
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
+  }
+  .range-modal.show { display: flex; }
+  .rng-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 7px; }
+  .rng-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: rgba(255,255,255,0.08); padding: 3px; border-radius: 9px; margin-bottom: 7px; }
+  .rng-tabs button { border: none; background: transparent; color: rgba(255,255,255,0.8); font-size: 11.5px; font-weight: 800; padding: 6px; border-radius: 7px; cursor: pointer; }
+  .rng-tabs button.active { background: #c55a00; color: #fff; }
+  .rng-filters { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 7px; flex-wrap: wrap; }
+  .rng-grp { display: flex; gap: 4px; }
+  .rfbtn { border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 999px; cursor: pointer; }
+  .rfbtn.active { background: #2678b8; border-color: #9ed7ff; }
+  .rng-cv-wrap { flex: 1; min-height: 260px; position: relative; border-radius: 13px; overflow: hidden; border: 1px solid rgba(255,255,255,0.14); background: #14281c; }
+  #rng-cv { width: 100%; height: 100%; display: block; }
+  .rng-strip {
+    margin-top: 7px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 10px; padding: 7px 9px; font-size: 11px; max-height: 168px; overflow-y: auto;
+  }
+  .rng-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .rc-chip {
+    border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06);
+    color: #fff; border-radius: 8px; padding: 3px 6px; font-size: 10.5px; font-weight: 700;
+    cursor: pointer; display: flex; align-items: center; gap: 4px;
+  }
+  .rc-chip.dim { opacity: 0.35; }
+  .rc-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
   /* Tee Box Selector Row */
   .tee-seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: rgba(255,255,255,0.08); padding: 3px; border-radius: 9px; margin-bottom: 8px; }
   .tee-seg button {
@@ -361,6 +391,14 @@
     font-size: 11.5px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.07);
   }
   .bag-row input { width: 100%; accent-color: #f26c1d; }
+  .rap-box {
+    background: rgba(38,120,184,0.16); border: 1px solid rgba(90,180,255,0.34);
+    border-radius: 10px; padding: 8px 9px; margin-top: 8px;
+  }
+  .rap-tbl { width: 100%; border-collapse: collapse; font-size: 10.5px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .rap-tbl th, .rap-tbl td { padding: 3px 2px; border-bottom: 1px solid rgba(255,255,255,0.08); text-align: right; }
+  .rap-tbl th:first-child, .rap-tbl td:first-child { text-align: left; }
+  .rap-tbl th { color: rgba(255,255,255,0.62); font-size: 9.5px; text-transform: uppercase; }
 
   /* GHIN Score Entry & Scorecard */
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: rgba(255,255,255,0.09); padding: 3px; border-radius: 9px; margin-bottom: 9px; }
@@ -518,6 +556,46 @@
     </div>
   </footer>
 
+  <!-- Full-Screen My Bag Driving Range Visualizer -->
+  <section class="range-modal" id="range-modal">
+    <div class="rng-top">
+      <div>
+        <div style="font-size:13.5px;font-weight:800;color:#ffd66b;">My Bag · Driving Range</div>
+        <div id="rng-sub" style="font-size:10.5px;color:rgba(255,255,255,0.72);">8-of-10 dispersions &amp; trajectories</div>
+      </div>
+      <div style="display:flex;gap:5px;align-items:center;">
+        <label class="sbtn" style="padding:5px 8px;font-size:11px;background:#1d6aa8;border-color:#8cd0ff;cursor:pointer;">
+          + CSV<input id="rap-file-rng" type="file" accept=".csv,.txt,text/csv" multiple style="display:none;" />
+        </label>
+        <button class="sbtn" id="rng-close" style="background:#c55a00;border-color:#ffd66b;padding:5px 10px;">Done</button>
+      </div>
+    </div>
+    <div class="rng-tabs">
+      <button class="active" data-rtab="disp">Downrange Dispersion</button>
+      <button data-rtab="traj">Flight Trajectories</button>
+    </div>
+    <div class="rng-filters">
+      <div class="rng-grp" id="rng-grp">
+        <button class="rfbtn active" data-rgrp="all">All</button>
+        <button class="rfbtn" data-rgrp="long">Long</button>
+        <button class="rfbtn" data-rgrp="mid">Irons</button>
+        <button class="rfbtn" data-rgrp="wedge">Wedges</button>
+      </div>
+      <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:rgba(255,255,255,0.85);cursor:pointer;">
+        <input type="checkbox" id="rng-show-bad" checked style="accent-color:#ff5c52;" /> Tossed (×)
+      </label>
+    </div>
+    <div class="rng-cv-wrap"><canvas id="rng-cv"></canvas></div>
+    <div class="rng-strip">
+      <div id="rng-recs" style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.10);font-size:10.5px;line-height:1.38;color:rgba(246,244,238,0.92);"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#aaa;">
+        <span>Tap club to solo / compare</span>
+        <span id="rng-stat-txt" style="color:#6ee7a0;font-weight:700;"></span>
+      </div>
+      <div class="rng-chips" id="rng-chips"></div>
+    </div>
+  </section>
+
   <!-- 27-Hole Grid & Rotation Sheet -->
   <aside class="sheet sheet-dark holes-sheet hidden" id="holes-sheet">
     <div class="sh-hdr">
@@ -556,11 +634,41 @@
       </div>
       <div id="plan-preview" style="font-size:11px;color:rgba(255,255,255,0.84);margin-top:6px;line-height:1.35;"></div>
     </div>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-      <button id="toggle-bag" style="border:none;background:transparent;color:#ffd66b;font-size:11.5px;font-weight:700;padding:2px 0;cursor:pointer;">▾ Customize Full Bag (15 clubs)</button>
-      <button id="reset-bag" style="border:none;background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.85);font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:6px;cursor:pointer;">Reset Card</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:5px;">
+      <button id="toggle-bag" style="border:none;background:transparent;color:#ffd66b;font-size:11px;font-weight:700;padding:2px 0;cursor:pointer;">▾ Full Bag</button>
+      <button id="open-range" class="sbtn" style="background:#c55a00;border-color:#ffd66b;padding:4px 9px;font-size:11px;">⛳ My Bag Range</button>
+      <button id="reset-bag" style="border:none;background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.85);font-size:10.5px;font-weight:700;padding:4px 7px;border-radius:6px;cursor:pointer;">Reset</button>
     </div>
     <div id="bag-editor" style="display:none;margin-top:4px;max-height:170px;overflow-y:auto;padding-right:2px;"></div>
+    <div class="rap-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <span style="font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#8cd0ff;">Rapsodo CSV Stats</span>
+        <div style="display:flex;gap:4px;">
+          <button class="sbtn" id="btn-rap-sample" style="padding:3px 6px;font-size:10px;">Demo</button>
+          <label class="sbtn" style="padding:3px 8px;font-size:10.5px;background:#1d6aa8;border-color:#8cd0ff;cursor:pointer;">
+            Import CSV<input id="rap-file" type="file" accept=".csv,.txt,text/csv" multiple style="display:none;" />
+          </label>
+        </div>
+      </div>
+      <div id="rap-summary" style="font-size:10.5px;color:rgba(255,255,255,0.76);margin-top:4px;line-height:1.35;">
+        Upload MLM / MLM2PRO CSV to build real 8-of-10 miss ovals with tops &amp; shanks filtered out.
+      </div>
+      <div id="rap-preview" style="display:none;margin-top:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+          <span style="font-size:10.5px;color:#ccc;">Bad-shot filter:</span>
+          <select id="rap-strict" class="club-sel" style="font-size:10.5px;padding:2px 5px;">
+            <option value="std" selected>Standard (toss shanks/tops)</option>
+            <option value="strict">Strict (tight 75% core)</option>
+            <option value="loose">Light (extreme mishits only)</option>
+          </select>
+        </div>
+        <div style="max-height:125px;overflow-y:auto;"><table class="rap-tbl" id="rap-tbl"></table></div>
+        <div style="display:flex;gap:6px;margin-top:7px;">
+          <button class="sbtn" id="rap-apply" style="flex:1;background:#228b4c;border-color:#7df2a8;padding:6px 8px;font-size:11.5px;">Apply to Bag &amp; 3D Ovals</button>
+          <button class="sbtn" id="rap-cancel" style="padding:6px 8px;font-size:11px;">×</button>
+        </div>
+      </div>
+    </div>
   </aside>
 
   <!-- Wind & Live GPS Sheet -->

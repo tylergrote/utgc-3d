@@ -1,4 +1,4 @@
-const CACHE = "utgc-3d-v4";
+const CACHE = "utgc-3d-v5";
 const CORE = [
   "./",
   "./index.html",
