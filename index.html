@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="UTGC 3D" />
+<meta name="theme-color" content="#132234" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<title>UT Golf Club — 3D Caddie · White Longhorns</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #122133; color: #f4f2ec;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    user-select: none; -webkit-user-select: none;
+  }
+  #app {
+    position: fixed; inset: 0; overflow: hidden; background: #122133;
+  }
+  #cv {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: block; touch-action: none; cursor: grab;
+  }
+  #cv:active { cursor: grabbing; }
+  #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 6; }
+
+  .lbl {
+    position: absolute; transform: translate(-50%, -100%);
+    padding: 4px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+    white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,0.40);
+    border: 1px solid rgba(255,255,255,0.34); transition: opacity .12s ease;
+  }
+  .lbl .s { font-weight: 500; opacity: .9; margin-left: 3px; }
+  .lbl.s1  { background: rgba(198,86,0,0.95); color: #fff; }
+  .lbl.s1b { background: rgba(24,118,176,0.95); color: #fff; }
+  .lbl.s2  { background: rgba(20,26,33,0.94); color: #ffd66b; border-color: rgba(255,214,107,.55); }
+  .lbl.tee { background: rgba(255,255,255,0.95); color: #1a1e22; border-color: rgba(191,87,0,.45); }
+  .lbl.bad { background: rgba(196,42,34,0.94); color: #fff; font-size: 11px; }
+  .lbl.ok  { background: rgba(28,128,68,0.94); color: #fff; font-size: 11px; }
+  .lbl.hi  { background: rgba(196,55,45,0.93); color: #fff; font-size: 10.5px; padding: 2px 7px; }
+  .lbl.lo  { background: rgba(34,98,178,0.93); color: #fff; font-size: 10.5px; padding: 2px 7px; }
+  .lbl.gps { background: rgba(24,119,242,0.95); color: #fff; border-color: #fff; font-size: 11px; }
+
+  /* Top Chrome: Hole Bar + Camera Strip */
+  .top-wrap {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 6px); left: 8px; right: 8px;
+    z-index: 22; display: flex; flex-direction: column; align-items: center; gap: 5px;
+    pointer-events: none;
+  }
+  .hole-bar {
+    pointer-events: auto; display: flex; align-items: center; gap: 4px;
+    background: rgba(15,22,30,0.90); border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px; padding: 3px 5px; box-shadow: 0 8px 22px rgba(0,0,0,0.34);
+    max-width: 100%;
+  }
+  .hnav {
+    border: none; background: rgba(255,255,255,0.09); color: #fff;
+    width: 28px; height: 28px; border-radius: 50%; font-size: 15px; font-weight: 800;
+    cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .hpick {
+    border: none; background: transparent; color: #fff; cursor: pointer;
+    display: flex; align-items: center; gap: 6px; padding: 3px 8px; white-space: nowrap;
+  }
+  .hdot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .hdot.scoring { background: #36d977; box-shadow: 0 0 8px #36d97788; }
+  .hdot.danger  { background: #ff4b3e; box-shadow: 0 0 8px #ff4b3e88; }
+  .hdot.neutral { background: #ffd66b; }
+  .htitle { font-size: 13px; font-weight: 800; letter-spacing: -.01em; }
+  .hsub   { font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.74); }
+  .hscore-badge {
+    font-size: 10.5px; font-weight: 800; padding: 2px 6px; border-radius: 999px;
+    background: rgba(255,214,107,0.18); color: #ffd66b; display: none;
+  }
+
+  .cam-strip {
+    pointer-events: auto; display: flex; align-items: center; gap: 2px; padding: 3px 4px;
+    background: rgba(15,22,30,0.88); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,0.32);
+    max-width: 100%; overflow-x: auto; scrollbar-width: none;
+  }
+  .cam-strip::-webkit-scrollbar { display: none; }
+  .cbtn {
+    border: none; background: transparent; color: rgba(255,255,255,0.88);
+    font-size: 11.5px; font-weight: 700; padding: 5px 9px; border-radius: 999px;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .cbtn.active { background: #c55a00; color: #fff; }
+  .cbtn.gold { background: rgba(255,214,107,0.16); color: #ffd66b; border: 1px solid rgba(255,214,107,0.32); }
+  .cbtn.gold.active { background: #e3a724; color: #161a1d; }
+
+  /* Upper-Left Circular Tee Club Switcher */
+  .club-fab {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 84px); left: 10px; z-index: 21;
+    width: 50px; height: 50px; border-radius: 50%;
+    border: 2px solid rgba(255,152,66,0.92); background: rgba(15,22,30,0.90); color: #fff;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.42); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    line-height: 1.05; padding: 0; transition: transform .12s ease, background .15s ease;
+  }
+  .club-fab:active { transform: scale(0.94); }
+  .club-fab.open { background: #c55a00; border-color: #fff; }
+  .club-fab .cf-c { font-size: 14px; font-weight: 800; }
+  .club-fab .cf-y { font-size: 9.5px; font-weight: 700; color: #ffd66b; margin-top: 1px; }
+  .club-fab.open .cf-y { color: #fff; }
+
+  /* Upper-Right Wind + GPS Pills */
+  .rt-stack {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 84px); right: 10px; z-index: 21;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  }
+  .rpill {
+    border: 1px solid rgba(255,255,255,0.20); background: rgba(15,22,30,0.90); color: #fff;
+    border-radius: 999px; padding: 6px 10px; font-size: 11.5px; font-weight: 700;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.34); cursor: pointer;
+    display: flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .rpill.on-gps { background: rgba(24,119,242,0.92); border-color: #fff; }
+  .rpill.on-wind { border-color: rgba(110,231,160,0.65); }
+  .w-arrow { display: inline-block; font-size: 13px; line-height: 1; transition: transform .25s ease; }
+
+  /* Live GPS + Wind Caddie Banner (appears when GPS active OR Pin selector visible in Green view) */
+  .caddie-bar {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 144px); left: 50%;
+    transform: translateX(-50%); z-index: 20;
+    background: rgba(14,22,31,0.92); border: 1px solid rgba(90,180,255,0.52);
+    border-radius: 12px; padding: 6px 11px; box-shadow: 0 8px 22px rgba(0,0,0,0.4);
+    font-size: 11.5px; text-align: center; max-width: calc(100% - 20px);
+    display: none;
+  }
+  .caddie-bar.show { display: block; }
+
+  /* Pin Front / Mid / Back bar (shown in Green view & Approach view) */
+  .pin-bar {
+    position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 102px); left: 50%;
+    transform: translateX(-50%); z-index: 20;
+    display: none; align-items: center; gap: 3px; padding: 3px 4px;
+    background: rgba(15,22,30,0.90); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 999px; box-shadow: 0 6px 18px rgba(0,0,0,0.34);
+  }
+  .pin-bar.show { display: flex; }
+  .pbtn {
+    border: none; background: transparent; color: rgba(255,255,255,0.82);
+    font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .pbtn.active { background: #c55a00; color: #fff; }
+  .pin-hint { font-size: 10px; color: rgba(255,255,255,0.62); padding: 0 6px; white-space: nowrap; }
+
+  /* Bottom Action Row + Elevation Dock */
+  .fab-row {
+    position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 58px);
+    left: 10px; right: 10px; z-index: 19;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px; pointer-events: none;
+  }
+  .fab {
+    pointer-events: auto; border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(15,22,30,0.90); color: #fff;
+    font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 999px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.34); cursor: pointer; white-space: nowrap;
+  }
+  .fab.burnt { background: rgba(197,90,0,0.94); border-color: rgba(255,255,255,0.32); }
+  .fab.green { background: rgba(28,128,68,0.94); border-color: rgba(255,255,255,0.30); }
+
+  .dock {
+    position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); left: 50%;
+    transform: translateX(-50%); z-index: 18;
+    display: flex; align-items: center; gap: 9px; padding: 5px 10px;
+    background: rgba(15,22,30,0.90); border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 12px; box-shadow: 0 8px 22px rgba(0,0,0,0.36);
+    max-width: calc(100% - 16px);
+  }
+  .prof-svg { width: 138px; height: 32px; display: block; flex-shrink: 0; }
+  .stat-row { display: flex; gap: 9px; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: rgba(255,255,255,.58); }
+  .stat .v { font-size: 11.5px; font-weight: 700; color: #fff; white-space: nowrap; }
+  .stat .v.up { color: #6ee7a0; }
+  .stat .v.dn { color: #ff8073; }
+
+  /* Sheets & Popovers */
+  .sheet {
+    position: absolute; z-index: 30; border-radius: 14px;
+    box-shadow: 0 18px 42px rgba(0,0,0,0.52);
+    transition: transform .16s ease, opacity .15s ease;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  .sheet.hidden { opacity: 0; pointer-events: none; transform: translateY(-8px) scale(0.97); }
+  .sheet-dark {
+    background: rgba(15,22,30,0.97); color: #f4f2ec;
+    border: 1px solid rgba(255,255,255,0.18); padding: 12px 13px;
+  }
+  .sheet-light {
+    background: rgba(248,245,238,0.98); color: #1a1e22;
+    border: 1px solid rgba(255,255,255,0.7); padding: 12px 14px;
+  }
+  .holes-sheet {
+    top: calc(env(safe-area-inset-top, 0px) + 46px); left: 50%; transform: translateX(-50%);
+    width: min(360px, calc(100% - 16px)); max-height: calc(100% - 120px);
+  }
+  .holes-sheet.hidden { transform: translate(-50%, -8px) scale(0.97); }
+  .club-sheet {
+    top: calc(env(safe-area-inset-top, 0px) + 140px); left: 10px;
+    width: min(306px, calc(100% - 20px)); max-height: calc(100% - 210px);
+  }
+  .wind-sheet {
+    top: calc(env(safe-area-inset-top, 0px) + 140px); right: 10px;
+    width: min(286px, calc(100% - 20px)); max-height: calc(100% - 210px);
+  }
+  .plan-sheet {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); left: 10px;
+    width: min(316px, calc(100% - 20px)); max-height: calc(100% - 196px);
+  }
+  .layers-sheet {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); right: 10px;
+    width: min(256px, calc(100% - 20px)); max-height: calc(100% - 196px);
+  }
+  .score-sheet {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); left: 50%; transform: translateX(-50%);
+    width: min(366px, calc(100% - 16px)); max-height: calc(100% - 180px);
+  }
+  .score-sheet.hidden { transform: translate(-50%, 8px) scale(0.97); }
+
+  .sh-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; }
+  .sh-ttl { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #ffd66b; }
+  .xbtn {
+    border: none; background: rgba(255,255,255,0.12); color: #fff;
+    width: 24px; height: 24px; border-radius: 50%; font-size: 15px; cursor: pointer;
+  }
+
+  /* 18-Hole Picker Grid */
+  .hgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .hcard {
+    border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.05);
+    color: #fff; border-radius: 10px; padding: 7px 6px; text-align: left; cursor: pointer;
+  }
+  .hcard.active { border-color: #ff944d; background: rgba(197,90,0,0.34); }
+  .hcard.scoring { border-left: 3px solid #36d977; }
+  .hcard.danger  { border-left: 3px solid #ff4b3e; }
+  .hcard .hc-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 800; }
+  .hcard .hc-sub { font-size: 10.5px; color: rgba(255,255,255,0.72); margin-top: 2px; }
+
+  /* Club & Bag Picker */
+  .club-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 9px; }
+  .clb-pill {
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+    color: #fff; border-radius: 9px; padding: 6px 3px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; line-height: 1.1;
+  }
+  .clb-pill .cp-n { font-size: 12px; font-weight: 800; }
+  .clb-pill .cp-y { font-size: 10px; color: rgba(255,255,255,0.72); margin-top: 2px; }
+  .clb-pill.active { background: #c55a00; border-color: rgba(255,220,160,0.85); }
+  .clb-pill.active .cp-y { color: #fff; }
+  .stepper { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+  .sbtn {
+    border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1);
+    color: #fff; border-radius: 7px; padding: 4px 8px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  .bag-row {
+    display: grid; grid-template-columns: 76px 1fr 42px; align-items: center; gap: 6px;
+    font-size: 11.5px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+  .bag-row input { width: 100%; accent-color: #f26c1d; }
+
+  /* GHIN Score Entry & Scorecard */
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: rgba(255,255,255,0.09); padding: 3px; border-radius: 9px; margin-bottom: 9px; }
+  .seg button { border: none; background: transparent; color: rgba(255,255,255,0.8); font-size: 12px; font-weight: 700; padding: 6px; border-radius: 7px; cursor: pointer; }
+  .seg button.active { background: #c55a00; color: #fff; }
+  .g-sec { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; padding: 8px 9px; margin-bottom: 8px; }
+  .g-lbl { font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: rgba(255,255,255,0.68); margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
+  .gpill {
+    flex: 1; min-width: 44px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.07);
+    color: #fff; border-radius: 8px; padding: 7px 4px; font-size: 12px; font-weight: 700;
+    cursor: pointer; text-align: center;
+  }
+  .gpill.active { background: #c55a00; border-color: #ffd66b; }
+  .gpill.hit.active { background: #228b4c; border-color: #7df2a8; }
+  .gpill.miss.active { background: #b8382e; border-color: #ff9c94; }
+  .club-sel {
+    background: rgba(255,255,255,0.12); color: #ffd66b; border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 7px; padding: 3px 6px; font-size: 11.5px; font-weight: 700;
+  }
+  .sc-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .sc-tbl th, .sc-tbl td { padding: 4px 3px; border-bottom: 1px solid rgba(255,255,255,0.09); text-align: center; }
+  .sc-tbl th { color: rgba(255,255,255,0.65); font-size: 10px; text-transform: uppercase; }
+  .trow { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; padding: 4px 0; cursor: pointer; }
+  .trow input { width: 16px; height: 16px; accent-color: #f26c1d; }
+
+  /* Compass dial in Wind sheet */
+  .dir-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px; }
+  .dbtn {
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+    color: #fff; border-radius: 7px; padding: 5px 2px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .dbtn.active { background: #2678b8; border-color: #9ed7ff; }
+
+  @media (max-width: 720px) {
+    .prof-svg { width: 118px; height: 30px; }
+    .hide-sm { display: none; }
+    .dock { padding: 5px 8px; gap: 7px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="cv"></canvas>
+  <div id="labels"></div>
+
+  <!-- Top Hole Switcher + Camera Strip -->
+  <div class="top-wrap">
+    <div class="hole-bar">
+      <button class="hnav" id="btn-prev" aria-label="Previous hole">‹</button>
+      <button class="hpick" id="btn-hpick">
+        <span class="hdot scoring" id="h-dot"></span>
+        <span class="htitle" id="h-title">Hole 1</span>
+        <span class="hsub" id="h-sub">Par 4 · 348y · HCP 11</span>
+        <span class="hscore-badge" id="h-tot-badge"></span>
+      </button>
+      <button class="hnav" id="btn-next" aria-label="Next hole">›</button>
+    </div>
+
+    <nav class="cam-strip">
+      <button class="cbtn active" data-cam="orbit">3D Orbit</button>
+      <button class="cbtn" data-cam="tee">Tee 6'</button>
+      <button class="cbtn" data-cam="approach" id="btn-cam-app">Approach 6'</button>
+      <button class="cbtn" data-cam="green">Green</button>
+      <button class="cbtn" data-cam="top">Plan</button>
+      <button class="cbtn gold" id="btn-trace">▶ Trace</button>
+      <button class="cbtn" id="btn-spin">Spin</button>
+    </nav>
+  </div>
+
+  <!-- Upper-Left Circular Tee Club Switcher -->
+  <button class="club-fab" id="club-fab" title="Switch tee club &amp; distances">
+    <span class="cf-c" id="cf-club">3H</span>
+    <span class="cf-y" id="cf-yds">219y</span>
+  </button>
+
+  <!-- Upper-Right Wind & GPS Controls -->
+  <div class="rt-stack">
+    <button class="rpill on-wind" id="btn-wind">
+      <span class="w-arrow" id="w-arrow">↑</span>
+      <span id="w-txt">Wind…</span>
+    </button>
+    <button class="rpill" id="btn-gps">
+      <span>◎</span><span id="gps-txt">GPS</span>
+    </button>
+  </div>
+
+  <!-- Live GPS + Wind Caddie Bar -->
+  <div class="caddie-bar" id="caddie-bar"></div>
+
+  <!-- Pin Front / Mid / Back Bar (Green & Approach views) -->
+  <div class="pin-bar" id="pin-bar">
+    <button class="pbtn" data-pin="front">Front</button>
+    <button class="pbtn active" data-pin="mid">Mid</button>
+    <button class="pbtn" data-pin="back">Back</button>
+    <span class="pin-hint" id="pin-hint">Tap green to move pin</span>
+  </div>
+
+  <!-- Bottom Action Pills -->
+  <div class="fab-row">
+    <button class="fab burnt" id="fab-plan">Hole 1 Plan</button>
+    <button class="fab green" id="fab-score">Score</button>
+    <button class="fab" id="fab-layers">Layers</button>
+  </div>
+
+  <!-- Elevation Profile Dock -->
+  <footer class="dock">
+    <svg class="prof-svg" id="prof-svg" viewBox="0 0 220 42" preserveAspectRatio="none"></svg>
+    <div class="stat-row">
+      <div class="stat"><div class="k">Tee</div><div class="v" id="dock-tee">770 ft</div></div>
+      <div class="stat"><div class="k" id="dock-k2">Landing</div><div class="v up" id="dock-land">+5 ft</div></div>
+      <div class="stat"><div class="k" id="dock-k3">Leave</div><div class="v" id="dock-leave">127y</div></div>
+      <div class="stat hide-sm"><div class="k">Green</div><div class="v" id="dock-grn">15 in</div></div>
+    </div>
+  </footer>
+
+  <!-- 18-Hole Grid Sheet -->
+  <aside class="sheet sheet-dark holes-sheet hidden" id="holes-sheet">
+    <div class="sh-hdr">
+      <span class="sh-ttl">UTGC · White Longhorns · Par 71</span>
+      <button class="xbtn" id="close-holes">×</button>
+    </div>
+    <div style="display:flex;gap:10px;font-size:10.5px;color:rgba(255,255,255,0.74);margin-bottom:8px;">
+      <span><span style="color:#36d977;">●</span> Scoring (1,4,10,11,13,14)</span>
+      <span><span style="color:#ff4b3e;">●</span> Danger (5,6,7,18)</span>
+    </div>
+    <div class="hgrid" id="hgrid"></div>
+  </aside>
+
+  <!-- Tee Club & Customizable Bag Sheet -->
+  <aside class="sheet sheet-dark club-sheet hidden" id="club-sheet">
+    <div class="sh-hdr">
+      <span class="sh-ttl">Tee Club &amp; Bag Distances</span>
+      <button class="xbtn" id="close-club">×</button>
+    </div>
+    <div class="club-grid" id="club-grid"></div>
+    <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.11);border-radius:10px;padding:8px 9px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+        <span id="sel-club-name" style="font-weight:700;">3 hybrid</span>
+        <strong id="sel-club-yds" style="color:#ffd66b;">219 yds</strong>
+      </div>
+      <div class="stepper">
+        <button class="sbtn" id="yds-minus">-5</button>
+        <input id="sel-yds-rng" type="range" min="135" max="295" step="1" value="219" style="flex:1;accent-color:#f26c1d;" />
+        <button class="sbtn" id="yds-plus">+5</button>
+      </div>
+      <div id="plan-preview" style="font-size:11px;color:rgba(255,255,255,0.84);margin-top:6px;line-height:1.35;"></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+      <button id="toggle-bag" style="border:none;background:transparent;color:#ffd66b;font-size:11.5px;font-weight:700;padding:2px 0;cursor:pointer;">▾ Customize Full Bag (15 clubs)</button>
+      <button id="reset-bag" style="border:none;background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.85);font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:6px;cursor:pointer;">Reset Card</button>
+    </div>
+    <div id="bag-editor" style="display:none;margin-top:4px;max-height:170px;overflow-y:auto;padding-right:2px;"></div>
+  </aside>
+
+  <!-- Wind & Live GPS Sheet -->
+  <aside class="sheet sheet-dark wind-sheet hidden" id="wind-sheet">
+    <div class="sh-hdr">
+      <span class="sh-ttl">Live Wind &amp; GPS Caddie</span>
+      <button class="xbtn" id="close-wind">×</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <span id="wind-src" style="font-size:11px;color:#6ee7a0;">Checking UTGC weather…</span>
+      <button class="sbtn" id="btn-wind-live">↻ Live</button>
+    </div>
+    <div style="margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+        <span>Wind Speed</span><strong id="w-spd-lbl" style="color:#ffd66b;">0 mph</strong>
+      </div>
+      <input id="w-spd-rng" type="range" min="0" max="30" step="1" value="0" style="width:100%;accent-color:#38a1f3;" />
+    </div>
+    <div style="font-size:11px;color:rgba(255,255,255,0.72);margin-bottom:4px;">Blowing FROM:</div>
+    <div class="dir-grid" id="dir-grid">
+      <button class="dbtn" data-deg="0">N</button><button class="dbtn" data-deg="45">NE</button>
+      <button class="dbtn" data-deg="90">E</button><button class="dbtn" data-deg="135">SE</button>
+      <button class="dbtn active" data-deg="180">S</button><button class="dbtn" data-deg="225">SW</button>
+      <button class="dbtn" data-deg="270">W</button><button class="dbtn" data-deg="315">NW</button>
+    </div>
+    <div id="wind-effect" style="font-size:11.5px;background:rgba(255,255,255,0.06);border-radius:8px;padding:7px 8px;margin-bottom:8px;line-height:1.35;"></div>
+    <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:8px;">
+      <div style="display:flex;gap:6px;">
+        <button class="sbtn" id="btn-gps-toggle" style="flex:1;background:rgba(24,119,242,0.28);border-color:rgba(90,180,255,0.5);">◎ Start Live GPS</button>
+        <button class="sbtn" id="btn-gps-demo">Test Spot</button>
+      </div>
+      <div id="gps-status" style="font-size:10.5px;color:rgba(255,255,255,0.68);margin-top:5px;">GPS finds your spot &amp; suggests club to pin.</div>
+    </div>
+  </aside>
+
+  <!-- Hole Game Plan Sheet -->
+  <aside class="sheet sheet-light plan-sheet hidden" id="plan-sheet">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid rgba(0,0,0,0.12);padding-bottom:8px;margin-bottom:8px;">
+      <div>
+        <div id="plan-kicker" style="font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#bf5700;text-transform:uppercase;">Hole 1 · Par 4 · 348 yds · HCP 11</div>
+        <div id="plan-headline" style="font-size:17px;font-weight:800;line-height:1.15;margin-top:2px;">Hybrid, full PW. Never long.</div>
+      </div>
+      <button id="close-plan" style="border:none;background:rgba(0,0,0,0.08);width:26px;height:26px;border-radius:50%;font-size:16px;cursor:pointer;">×</button>
+    </div>
+    <div style="font-size:12.5px;line-height:1.36;display:flex;flex-direction:column;gap:6px;">
+      <div><div style="font-size:10px;font-weight:800;color:#bf5700;text-transform:uppercase;">Tee</div><span id="plan-tee-txt"></span></div>
+      <div id="plan-layup-wrap" style="display:none;"><div style="font-size:10px;font-weight:800;color:#146ca8;text-transform:uppercase;">Layup</div><span id="plan-layup-txt"></span></div>
+      <div id="plan-app-wrap"><div style="font-size:10px;font-weight:800;color:#bf5700;text-transform:uppercase;">Approach</div><span id="plan-app-txt"></span></div>
+      <div><div style="font-size:10px;font-weight:800;color:#c4372d;text-transform:uppercase;">Avoid</div><span id="plan-avoid-txt"></span></div>
+      <div><div style="font-size:10px;font-weight:800;color:#227a44;text-transform:uppercase;">Bailout</div><span id="plan-bail-txt" style="color:#227a44;font-weight:700;"></span></div>
+      <div id="plan-banner" style="padding:5px 8px;border-radius:0 7px 7px 0;font-weight:700;font-size:12px;"></div>
+      <div style="border-top:1px solid rgba(0,0,0,0.12);padding-top:7px;">
+        <div id="plan-gdim" style="font-size:10px;font-weight:800;color:#bf5700;margin-bottom:4px;">THE GREEN</div>
+        <div style="display:grid;grid-template-columns:62px 1fr;gap:3px 6px;font-size:12px;">
+          <span style="font-weight:700;color:#666;">TILT</span><span id="plan-gtilt"></span>
+          <span style="font-weight:700;color:#666;">LEAVE IT</span><span id="plan-gleave"></span>
+          <span style="font-weight:700;color:#666;">RUN-OFFS</span><span id="plan-grun"></span>
+          <span style="font-weight:700;color:#666;">PINS</span><span id="plan-gpins"></span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- GHIN-Style Score & Stats Entry Sheet -->
+  <aside class="sheet sheet-dark score-sheet hidden" id="score-sheet">
+    <div class="sh-hdr">
+      <span class="sh-ttl" id="sc-title">Hole 1 · Score &amp; Stats</span>
+      <button class="xbtn" id="close-score">×</button>
+    </div>
+    <div class="seg">
+      <button class="active" data-sctab="entry">Hole Entry</button>
+      <button data-sctab="card">Round Card &amp; Stats</button>
+    </div>
+
+    <div id="sc-entry-pane">
+      <div class="g-sec">
+        <div class="g-lbl"><span>Score (Par <span id="sc-par">4</span>)</span><span id="sc-vs-par" style="color:#ffd66b;"></span></div>
+        <div class="pill-row" id="sc-score-pills"></div>
+      </div>
+      <div class="g-sec">
+        <div class="g-lbl"><span>Putts</span></div>
+        <div class="pill-row" id="sc-putts-pills"></div>
+      </div>
+      <div class="g-sec">
+        <div class="g-lbl">
+          <span id="sc-tee-lbl">Tee Shot (FIR)</span>
+          <select class="club-sel" id="sc-tee-club"></select>
+        </div>
+        <div class="pill-row" id="sc-fir-pills"></div>
+      </div>
+      <div class="g-sec" id="sc-app-sec">
+        <div class="g-lbl">
+          <span>Approach (GIR)</span>
+          <select class="club-sel" id="sc-app-club"></select>
+        </div>
+        <div class="pill-row" id="sc-gir-pills"></div>
+      </div>
+      <div style="display:flex;gap:7px;margin-top:8px;">
+        <button class="sbtn" id="sc-clear-hole" style="padding:8px 10px;">Clear</button>
+        <button class="sbtn" id="sc-save-next" style="flex:1;background:#c55a00;border-color:#ffd66b;padding:8px 12px;font-size:12.5px;">Save &amp; Next Hole →</button>
+      </div>
+    </div>
+
+    <div id="sc-card-pane" style="display:none;">
+      <div id="sc-summary-bar" style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:8px;text-align:center;"></div>
+      <div style="max-height:210px;overflow-y:auto;margin-bottom:8px;">
+        <table class="sc-tbl" id="sc-tbl"></table>
+      </div>
+      <div id="sc-club-stats" style="font-size:11px;color:rgba(255,255,255,0.8);background:rgba(255,255,255,0.05);border-radius:8px;padding:6px 8px;margin-bottom:8px;line-height:1.4;"></div>
+      <div style="display:flex;gap:6px;">
+        <button class="sbtn" id="sc-copy" style="flex:1;background:rgba(34,139,76,0.35);border-color:#6ee7a0;">Copy for GHIN</button>
+        <button class="sbtn" id="sc-new-round" style="background:rgba(196,55,45,0.28);border-color:#ff8073;">New Round</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Layers & Scale Sheet -->
+  <aside class="sheet sheet-dark layers-sheet hidden" id="layers-sheet">
+    <div class="sh-hdr">
+      <span class="sh-ttl">3D Layers · 1m LiDAR</span>
+      <button class="xbtn" id="close-layers">×</button>
+    </div>
+    <div class="seg">
+      <button class="active" data-surf="course">Course 3D</button>
+      <button data-surf="lidar">LiDAR Topo</button>
+    </div>
+    <div style="margin-bottom:9px;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+        <span>Elevation Scale</span><strong id="exag-txt" style="color:#ffd66b;">1.6×</strong>
+      </div>
+      <input id="exag-rng" type="range" min="1.0" max="3.0" step="0.1" value="1.6" style="width:100%;accent-color:#f26c1d;" />
+    </div>
+    <label class="trow"><span>Shot Plan &amp; Arcs</span><input type="checkbox" id="t-plan" checked /></label>
+    <label class="trow"><span>2-ft / 10-ft Contours</span><input type="checkbox" id="t-cont" checked /></label>
+    <label class="trow"><span>Green Slopes &amp; Drop-Offs</span><input type="checkbox" id="t-grn" checked /></label>
+    <label class="trow"><span>3D Trees</span><input type="checkbox" id="t-tree" checked /></label>
+    <label class="trow"><span>3D Villas</span><input type="checkbox" id="t-house" checked /></label>
+    <label class="trow"><span>Callout Labels</span><input type="checkbox" id="t-lbl" checked /></label>
+    <div style="margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);font-size:10.5px;color:rgba(255,255,255,.74);">
+      Green height (red rings = drop-off)
+      <div style="height:6px;border-radius:99px;background:linear-gradient(90deg,#2462b2,#ebe0b0,#c63826);margin:4px 0 2px;"></div>
+      <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:5px;"><span>-2 ft Low</span><span>0</span><span>+2 ft High</span></div>
+      Slope flow speed &amp; color (red = steepest)
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;font-size:10px;font-weight:700;">
+        <span style="color:#e8f8ef;">• &lt;1.5%</span>
+        <span style="color:#ffe047;">•• 2%</span>
+        <span style="color:#ff8c24;">••• 3%</span>
+        <span style="color:#ff2e2e;">•••• 3.5%+</span>
+      </div>
+    </div>
+  </aside>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
