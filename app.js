@@ -1,4 +1,4 @@
-// UT Golf Club — White Longhorns · 18-Hole 3D LiDAR Caddie (Pure HTML5 2D Canvas)
+// UT Golf Club — White Longhorns · 18-Hole 3D LiDAR Caddie
 (() => {
 "use strict";
 
@@ -42,15 +42,51 @@ try {
   if (sr && typeof sr === "object") roundData = sr;
 } catch {}
 function saveRound() {
-  try { localStorage.setItem("utgc_round_v1", JSON.stringify(roundData)); } catch {}
+  try { localStorage.setItem("palmer_round_v1", JSON.stringify(roundData)); } catch {}
 }
+
+let roundHistory = []; // Array of saved rounds
+try {
+  const sh = JSON.parse(localStorage.getItem("utgc_history_v1") || "null");
+  if (Array.isArray(sh)) roundHistory = sh;
+} catch {}
+function saveHistory() {
+  try { localStorage.setItem("palmer_history_v1", JSON.stringify(roundHistory)); } catch {}
+}
+
+// Tee Box Selection (Black / Blue [default] / White / Gold)
+const TEE_DEFS = {
+  back:   { label: "Texas",  col: "#222", deltaPct: +0.14 },
+  orange: { label: "Orange", col: "#bf5700", deltaPct: +0.07 },
+  white:  { label: "White",  col: "#f5f5f5", deltaPct: 0.0 },
+  fwd:    { label: "Fwd",    col: "#e3b330", deltaPct: -0.14 },
+};
+let activeTeeSet = "white";
+try { const st = localStorage.getItem("utgc_tee_v1"); if (st && TEE_DEFS[st]) activeTeeSet = st; } catch {}
+
+// Interactive Measure Point (Orbit/Plan tap) & Putt Break Reader (Green tap)
+let measurePt = null; // [x, z]
+let puttMode = false; // true = tap green drops ball to read break; false = tap green moves pin
+let puttBall = null;  // [x, z]
+let puttInfo = null;  // { distFt, dElevIn, playsFt, breakIn, breakSide, aimPt, curvePts }
+let sunOpen = false;
+let baseTeePt = null; // Default Blue tee from JSON
+let baseCL = null;    // Default centerline from JSON
+let activeTeeYds = 401;
 
 // App State
 let MANIFEST = [];
 const holeCache = new Map();
 let D = null; // Active hole JSON
-let activeHoleNum = 1;
+let activeHoleNum = 1; // 1..27 (1..9 King, 10..18 General, 19..27 Deacon)
+const ROTATIONS = {
+  UT: { label: "UTGC 18", yds: "6,481y · Par 71", order: [1,2,3,4,5,6,7,8,9, 10,11,12,13,14,15,16,17,18] },
+};
+let activeRot = "UT";
 const holeTeeChoice = {}; // per-hole selected tee club id
+
+function rotOrder() { return ROTATIONS[activeRot].order; }
+function holePosInRot(n) { const idx = rotOrder().indexOf(n); return idx >= 0 ? idx + 1 : null; }
 
 let XMIN = -115, XMAX = 115, ZMIN = -220, ZMAX = 230, NX = 48, NZ = 94, MINFT = 680, MAXFT = 805, GMFT = 775;
 let W_YD = 230, L_YD = 450;
@@ -249,6 +285,131 @@ function pickClubForYds(playsYds) {
 function activePinXZ() {
   if (pinMode === "custom" && customPin) return customPin;
   return D.pts.pins[pinMode] || D.pts.pins.mid;
+}
+
+// Resolve real OSM tee pad for Black / Blue / White / Gold
+function applyTeeBoxToHole() {
+  if (!D || !baseTeePt || !baseCL) return;
+  const [btx, btz] = baseTeePt;
+  const [gcx, gcz] = D.pts.gc;
+  const baseDist = clLen(baseCL);
+  if (activeTeeSet === "white") {
+    D.pts.tee = [...baseTeePt];
+    D.cl = baseCL.map(p => [...p]);
+    activeTeeYds = D.meta.yds;
+    return;
+  }
+  const targetDist = baseDist * (1 + TEE_DEFS[activeTeeSet].deltaPct);
+  // Find candidate OSM tee boxes in D.poly.tees aligned near the tee complex
+  const v1 = baseCL[1] || [gcx, gcz];
+  const tailLen = clLen(baseCL.slice(1));
+  const dirX = v1[0] - btx, dirZ = v1[1] - btz, dl = Math.hypot(dirX, dirZ) || 1;
+  const ux = dirX / dl, uz = dirZ / dl;
+  let best = null, bestErr = 1e9;
+  for (const tp of D.poly.tees) {
+    if (!tp || tp.length < 3) continue;
+    const cx = tp.reduce((s, p) => s + p[0], 0) / tp.length;
+    const cz = tp.reduce((s, p) => s + p[1], 0) / tp.length;
+    if (Math.hypot(cx - btx, cz - btz) > 95) continue;
+    const lat = Math.abs((cx - btx)*(-uz) + (cz - btz)*ux);
+    if (lat > 32) continue;
+    const dG = Math.hypot(v1[0] - cx, v1[1] - cz) + tailLen;
+    const err = Math.abs(dG - targetDist);
+    if (err < bestErr) { bestErr = err; best = [cx, cz, dG]; }
+  }
+  let ntx, ntz;
+  if (best && bestErr <= 22) {
+    ntx = best[0]; ntz = best[1];
+  } else {
+    // Interpolate cleanly along tee line
+    const shift = baseDist - targetDist; // + moves forward toward v1, - moves back
+    ntx = btx + ux * shift;
+    ntz = btz + uz * shift;
+    ntx = Math.max(XMIN + 8, Math.min(XMAX - 8, ntx));
+    ntz = Math.max(ZMIN + 8, Math.min(ZMAX - 8, ntz));
+  }
+  D.pts.tee = [Number(ntx.toFixed(1)), Number(ntz.toFixed(1)), Number(sampleFt(ntx, ntz).toFixed(1))];
+  D.cl = [[D.pts.tee[0], D.pts.tee[1]], ...baseCL.slice(1)];
+  activeTeeYds = Math.max(80, Math.round(D.meta.yds + (clLen(D.cl) - baseDist)));
+}
+
+// Compute real 1m LiDAR Putt Break & Aim Point from puttBall -> active pin
+function computePuttRead() {
+  if (!D || !puttBall) { puttInfo = null; return; }
+  const [bx, bz] = puttBall, [px, pz] = PLAN.pin;
+  const dx = px - bx, dz = pz - bz;
+  const distYd = Math.hypot(dx, dz);
+  if (distYd < 0.35) { puttInfo = null; return; }
+  const distFt = distYd * 3.0;
+  const bFt = sampleFt(bx, bz), pFt = sampleFt(px, pz);
+  const dElevFt = pFt - bFt;
+  const dElevIn = dElevFt * 12.0;
+  // Standard green speed elevation play (~10.5 stimp): +1 ft per +1.5 in uphill, -1 ft per -1.2 in downhill
+  const playsFt = Math.max(2, Math.round(distFt + (dElevIn >= 0 ? dElevIn * 0.65 : dElevIn * 0.85)));
+
+  // Unit vector along putt (ux, uz) and right-hand normal (rx, rz) = (-uz, ux)
+  const ux = dx / distYd, uz = dz / distYd;
+  const rx = -uz, rz = ux;
+  // Integrate cross-slope along putt (weighted heavier near cup where ball slows down!)
+  let weightedCross = 0, wSum = 0;
+  const N = 22;
+  for (let i = 1; i <= N; i++) {
+    const t = i / (N + 1);
+    const sx = bx + dx * t, sz = bz + dz * t;
+    // Cross gradient in ft per ft (positive = higher on RIGHT -> breaks LEFT -> aim RIGHT!)
+    const gRight = (sampleFt(sx + rx * 1.2, sz + rz * 1.2) - sampleFt(sx - rx * 1.2, sz - rz * 1.2)) / 7.2;
+    const w = 0.4 + 1.2 * t; // ball bends more as it slows down near cup
+    weightedCross += gRight * w;
+    wSum += w;
+  }
+  const avgCrossPct = (weightedCross / wSum) * 100.0; // % slope (+ = high right)
+  // Break in inches calibrated for ~10.5 Stimp green (~0.42 in per % slope per ft of putt, scaled slightly for downhill)
+  const speedBoost = dElevIn < -3 ? 1.22 : (dElevIn > 4 ? 0.85 : 1.0);
+  const aimRightIn = avgCrossPct * distFt * 0.34 * speedBoost;
+  const aimYd = aimRightIn / 36.0;
+  const aimPt = [px + rx * aimYd, pz + rz * aimYd];
+
+  // Build smooth quadratic break curve from ball -> control(aim-shifted mid) -> cup
+  const ctrlX = 0.5*(bx + px) + rx * aimYd * 0.72;
+  const ctrlZ = 0.5*(bz + pz) + rz * aimYd * 0.72;
+  const curvePts = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24, it = 1 - t;
+    const x = it*it*bx + 2*it*t*ctrlX + t*t*px;
+    const z = it*it*bz + 2*it*t*ctrlZ + t*t*pz;
+    curvePts.push([x, groundY(x, z, 0.25), z]);
+  }
+  const absIn = Math.round(Math.abs(aimRightIn));
+  puttInfo = {
+    distFt: Math.round(distFt),
+    dElevIn: Math.round(dElevIn),
+    playsFt,
+    breakIn: absIn,
+    breakSide: absIn <= 2 ? "Straight" : (aimRightIn > 0 ? `${absIn} in Right` : `${absIn} in Left`),
+    aimPt,
+    curvePts,
+  };
+}
+
+function updateToolPill() {
+  const pill = document.getElementById("tool-pill");
+  const txt = document.getElementById("tool-txt");
+  if (activeMode === "green" && puttInfo) {
+    pill.className = "tool-pill show putt";
+    const elTxt = puttInfo.dElevIn === 0 ? "flat" : (puttInfo.dElevIn > 0 ? `↑${puttInfo.dElevIn} in` : `↓${Math.abs(puttInfo.dElevIn)} in`);
+    txt.innerHTML = `⚪ <strong>${puttInfo.distFt} ft</strong> · ${elTxt} (plays ${puttInfo.playsFt} ft) · <span style="color:#6ee7a0;">Aim ${puttInfo.breakSide}</span>`;
+    return;
+  }
+  if ((activeMode === "orbit" || activeMode === "top") && measurePt) {
+    const src = (GPS.active && GPS.onHole) ? [GPS.x, GPS.z] : [D.pts.tee[0], D.pts.tee[1]];
+    const toSpot = calcPlaysLike(src, measurePt);
+    const toPin  = calcPlaysLike(measurePt, PLAN.pin);
+    const club = pickClubForYds(toPin.plays);
+    pill.className = "tool-pill show";
+    txt.innerHTML = `⊕ <strong>${toSpot.raw}y</strong> (${toSpot.plays}y) → Leaves <strong>${toPin.raw}y</strong> (plays ${toPin.plays}y · <span style="color:#ffd66b;">${club.short}</span>)`;
+    return;
+  }
+  pill.className = "tool-pill";
 }
 
 function recomputePlan() {
@@ -747,8 +908,11 @@ function setPreset(mode, snap = false) {
   activeMode = mode;
   document.querySelectorAll(".cbtn[data-cam]").forEach(b => b.classList.toggle("active", b.dataset.cam === mode));
   document.getElementById("pin-bar").classList.toggle("show", mode === "green" || mode === "approach");
-  document.getElementById("pin-hint").style.display = mode === "green" ? "inline" : "none";
+  document.getElementById("btn-putt-mode").style.display = mode === "green" ? "inline-block" : "none";
+  if (mode !== "orbit" && mode !== "top") measurePt = null;
+  if (mode !== "green") { puttBall = null; puttInfo = null; }
   updateCaddieCard();
+  updateToolPill();
 
   const [tx, tz] = D.pts.tee, [lx, lz] = PLAN.land, [px, pz] = PLAN.pin, [gcx, gcz] = D.pts.gc;
   const yTee = groundY(tx, tz), yLand = groundY(lx, lz), yGc = groundY(gcx, gcz);
@@ -808,7 +972,7 @@ function proj(x, y, z) {
   return [cW * 0.5 + px * inv, cH * 0.5 - py * inv, pz];
 }
 
-// Inverse ray-plane hit at green elevation for tap-to-move pin!
+// Inverse ray-plane hit at green elevation for tap-to-move pin / putt ball!
 function screenToGreenXZ(sx, sy) {
   const nx = (sx - cW * 0.5) / cFoc;
   const ny = (cH * 0.5 - sy) / cFoc;
@@ -820,6 +984,39 @@ function screenToGreenXZ(sx, sy) {
   const t = (targetY - cEye[1]) / rdy;
   if (t <= 0) return null;
   return [cEye[0] + rdx*t, cEye[2] + rdz*t];
+}
+
+// Iterative ray-terrain intersection for Tap-to-Measure anywhere on the 3D hole!
+function screenToTerrainXZ(sx, sy) {
+  const nx = (sx - cW * 0.5) / cFoc;
+  const ny = (cH * 0.5 - sy) / cFoc;
+  const rdx = cFx + nx*cRx + ny*cUx;
+  const rdy = cFy + nx*cRy + ny*cUy;
+  const rdz = cFz + nx*cRz + ny*cUz;
+  if (rdy >= -0.02) return null;
+  const yHi = ftToY(MAXFT) + 4, yLo = ftToY(MINFT) - 4;
+  let t0 = Math.max(2, (yHi - cEye[1]) / rdy);
+  let t1 = Math.max(t0 + 1, (yLo - cEye[1]) / rdy);
+  let prevH = 1;
+  for (let i = 0; i <= 32; i++) {
+    const t = t0 + (t1 - t0) * (i / 32);
+    const rx = cEye[0] + rdx*t, ry = cEye[1] + rdy*t, rz = cEye[2] + rdz*t;
+    if (rx < XMIN || rx > XMAX || rz < ZMIN || rz > ZMAX) continue;
+    const h = ry - groundY(rx, rz);
+    if (h <= 0 && prevH > 0) {
+      // Refine 3 bisection steps
+      let a = t - (t1 - t0)/32, b = t;
+      for (let k = 0; k < 4; k++) {
+        const m = 0.5*(a+b);
+        const mx = cEye[0]+rdx*m, my = cEye[1]+rdy*m, mz = cEye[2]+rdz*m;
+        if (my - groundY(mx, mz) > 0) a = m; else b = m;
+      }
+      const tm = 0.5*(a+b);
+      return [Number((cEye[0]+rdx*tm).toFixed(1)), Number((cEye[2]+rdz*tm).toFixed(1))];
+    }
+    prevH = h;
+  }
+  return null;
 }
 
 function drawSeg3D(a, b) {
@@ -1179,6 +1376,55 @@ function drawGroundVectors(tsSec) {
       ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.0; ctx.stroke();
     }
   }
+
+  // Tap-to-Measure Carry & Layup Crosshair (Orbit / Plan)
+  if ((activeMode === "orbit" || activeMode === "top") && measurePt) {
+    const src = (GPS.active && GPS.onHole) ? [GPS.x, GPS.z] : [D.pts.tee[0], D.pts.tee[1]];
+    const [mx, mz] = measurePt, [px, pz] = PLAN.pin;
+    const my = groundY(mx, mz, 0.35);
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath(); drawSeg3D([src[0], groundY(src[0],src[1],0.3), src[1]], [mx, my, mz]);
+    ctx.strokeStyle = "#38d0ff"; ctx.lineWidth = 2.0; ctx.stroke();
+    ctx.beginPath(); drawSeg3D([mx, my, mz], [px, groundY(px,pz,0.3), pz]);
+    ctx.strokeStyle = "#ffd66b"; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.setLineDash([]);
+    const pm = proj(mx, my, mz);
+    if (pm) {
+      ctx.beginPath(); ctx.arc(pm[0], pm[1], 8.5, 0, Math.PI*2);
+      ctx.strokeStyle = "#38d0ff"; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(pm[0], pm[1], 3.2, 0, Math.PI*2);
+      ctx.fillStyle = "#ffffff"; ctx.fill();
+    }
+  }
+
+  // Putt Break Reader Curve + Aim Line (Green View)
+  if (activeMode === "green" && puttBall && puttInfo) {
+    const [bx, bz] = puttBall, [ax, az] = puttInfo.aimPt;
+    const by = groundY(bx, bz, 0.28), ay = groundY(ax, az, 0.28);
+    // Dashed initial aim line to break apex/aim point
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); drawSeg3D([bx, by, bz], [ax, ay, az]);
+    ctx.strokeStyle = "rgba(255,255,255,0.75)"; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.setLineDash([]);
+    // Aim target ring
+    const pa = proj(ax, ay, az);
+    if (pa) {
+      ctx.beginPath(); ctx.arc(pa[0], pa[1], 4.8, 0, Math.PI*2);
+      ctx.strokeStyle = "#ffd66b"; ctx.lineWidth = 1.8; ctx.stroke();
+    }
+    // Glowing breaking putt curve
+    ctx.beginPath();
+    for (let i = 0; i < puttInfo.curvePts.length - 1; i++) drawSeg3D(puttInfo.curvePts[i], puttInfo.curvePts[i+1]);
+    ctx.strokeStyle = "rgba(96,245,156,0.38)"; ctx.lineWidth = 5.5; ctx.stroke();
+    ctx.strokeStyle = "#66ff9e"; ctx.lineWidth = 2.4; ctx.stroke();
+    // White golf ball at tapped spot
+    const pb = proj(bx, by, bz);
+    if (pb) {
+      ctx.beginPath(); ctx.arc(pb[0], pb[1], 5.2, 0, Math.PI*2);
+      ctx.fillStyle = "#ffffff"; ctx.fill();
+      ctx.strokeStyle = "#141a20"; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
@@ -1384,9 +1630,11 @@ function syncPlanUI() {
   const sign = PLAN.landDiffFt >= 0 ? "+" : "";
 
   // Top hole bar
+  const pos = holePosInRot(m.n);
+  const teeLbl = TEE_DEFS[activeTeeSet].label;
   document.getElementById("h-dot").className = `hdot ${m.tag}`;
   document.getElementById("h-title").textContent = `Hole ${m.n}`;
-  document.getElementById("h-sub").textContent = `Par ${m.par} · ${m.yds}y · HCP ${m.hcp}`;
+  document.getElementById("h-sub").textContent = `Par ${m.par} · ${activeTeeYds}y · ${teeLbl}`;
   document.getElementById("fab-plan").textContent = `Hole ${m.n} Plan`;
   document.getElementById("btn-cam-app").style.display = PLAN.isPar3 ? "none" : "inline-block";
 
@@ -1397,7 +1645,7 @@ function syncPlanUI() {
   // Floating 3D labels
   labelMap.tee.x = D.pts.tee[0]; labelMap.tee.z = D.pts.tee[1] + 5;
   labelMap.tee.show = true;
-  labelMap.tee.el.innerHTML = `White Tee · ${m.yds}y <span class="s">${Math.round(D.pts.tee[2])} ft</span>`;
+  labelMap.tee.el.innerHTML = `${teeLbl} Tee · ${activeTeeYds}y <span class="s">${Math.round(D.pts.tee[2])} ft</span>`;
 
   if (PLAN.isPar3) {
     labelMap.s1.x = PLAN.pin[0] + 12; labelMap.s1.z = PLAN.pin[1];
@@ -1444,7 +1692,7 @@ function syncPlanUI() {
   document.getElementById("dock-grn").textContent = m.tilt.split(",")[1]?.trim() || m.tilt;
 
   // Plan Sheet (exact PDF data + live club adjustments)
-  document.getElementById("plan-kicker").textContent = `Hole ${m.n} · Par ${m.par} · ${m.yds} yds · HCP ${m.hcp}`;
+  document.getElementById("plan-kicker").textContent = `Hole ${m.n} · Par ${m.par} · ${activeTeeYds} yds · HCP ${m.hcp}`;
   document.getElementById("plan-headline").textContent = m.headline;
   document.getElementById("plan-tee-txt").textContent = m.teeTxt;
   document.getElementById("plan-layup-wrap").style.display = m.layupTxt ? "block" : "none";
@@ -1498,15 +1746,18 @@ function syncPlanUI() {
   const cTxt = Math.abs(wHole.cross) < 1.5 ? "" : (wHole.cross > 0 ? ` · ${Math.round(wHole.cross)} mph R→L` : ` · ${Math.round(-wHole.cross)} mph L→R`);
   document.getElementById("wind-effect").innerHTML = `<strong>Hole ${m.n} (${Math.round(D.geo.brg)}°):</strong> ${hTxt}${cTxt}<br><span style="color:#ffd66b;">Approach wind effect: ${PLAN.windAdj >= 0 ? "+" : ""}${PLAN.windAdj}y · Elev: ${PLAN.elevAdj >= 0 ? "+" : ""}${PLAN.elevAdj}y</span>`;
 
-  // Live Collapsible Caddie Call Card
+  // Live Collapsible Caddie Call Card + Sun HUD + Tool Pill
   updateCaddieCard();
+  updateSunHUD();
+  updateToolPill();
 
-  // Round score badge in top bar
-  const played = Object.keys(roundData).filter(k => roundData[k]?.score);
+  // Round score badge in top bar (follows active 18-hole rotation!)
+  const ord = rotOrder();
+  const played = ord.filter(k => roundData[k]?.score);
   const badge = document.getElementById("h-tot-badge");
   if (played.length) {
     const tot = played.reduce((s, k) => s + roundData[k].score, 0);
-    const parSum = played.reduce((s, k) => s + (MANIFEST[Number(k)-1]?.par || 4), 0);
+    const parSum = played.reduce((s, k) => s + (MANIFEST[k-1]?.par || 4), 0);
     const diff = tot - parSum;
     badge.style.display = "inline-block";
     badge.textContent = `${tot} (${diff === 0 ? "E" : (diff > 0 ? "+" + diff : diff)})`;
@@ -1594,8 +1845,42 @@ function updateCaddieCard() {
   document.getElementById("caddie-body").innerHTML = `${body}<div class="cad-meta">${chips.join("")}</div>`;
 }
 
+function updateSunHUD() {
+  const el = document.getElementById("sun-hud");
+  el.classList.toggle("show", sunOpen);
+  if (!sunOpen || !D) return;
+  const m = D.meta, pos = holePosInRot(m.n), teeLbl = TEE_DEFS[activeTeeSet].label;
+  document.getElementById("sun-hole").textContent = `Hole ${m.n}`;
+  document.getElementById("sun-sub").textContent = `Par ${m.par} · ${teeLbl} · ${activeTeeYds}y`;
+
+  const isGps = GPS.active && GPS.onHole && PLAN.gpsClub;
+  const src = isGps ? [GPS.x, GPS.z] : (PLAN.isPar3 ? [D.pts.tee[0], D.pts.tee[1]] : (PLAN.isPar5 && PLAN.layup ? PLAN.layup : PLAN.land));
+  const pl = calcPlaysLike(src, PLAN.pin);
+  const club = isGps ? PLAN.gpsClub : PLAN.appClub;
+  const fY = Math.round(Math.hypot(D.pts.pins.front[0]-src[0], D.pts.pins.front[1]-src[1]));
+  const mY = Math.round(Math.hypot(D.pts.pins.mid[0]-src[0],   D.pts.pins.mid[1]-src[1]));
+  const bY = Math.round(Math.hypot(D.pts.pins.back[0]-src[0],  D.pts.pins.back[1]-src[1]));
+
+  document.getElementById("sun-src-lbl").textContent =
+    (isGps ? "◎ GPS SPOT → " : (PLAN.isPar3 ? "TEE → " : "APPROACH → ")) + `${pinMode.toUpperCase()} PIN`;
+  document.getElementById("sun-raw").textContent = pl.raw;
+  document.getElementById("sun-plays").textContent = `PLAYS ${pl.plays} · ${club.name.toUpperCase()}`;
+  document.getElementById("sun-f").textContent = fY;
+  document.getElementById("sun-m").textContent = mY;
+  document.getElementById("sun-b").textContent = bY;
+  document.querySelectorAll("[data-sunpin]").forEach(b => b.classList.toggle("active", b.dataset.sunpin === pinMode));
+
+  const wTxt = WIND.mph < 1 ? "Calm" : `${Math.round(WIND.mph)} mph ${degToCompass(WIND.fromDeg)} (${pl.windAdj >= 0 ? "+" : ""}${pl.windAdj}y)`;
+  const eTxt = `${pl.elevAdj >= 0 ? "+" : ""}${pl.elevAdj}y elev`;
+  document.getElementById("sun-info").innerHTML =
+    `<div style="color:#8cd0ff;">🌬 ${wTxt} · ${eTxt}</div>` +
+    `<div style="color:#ff9c94;margin-top:4px;">✕ Avoid: ${m.avoid}</div>` +
+    `<div style="color:#7df2a8;margin-top:2px;">✓ Bailout: ${m.bailout}</div>`;
+}
+
 function applyPlanChange(snapCam = false) {
   recomputePlan();
+  if (puttBall) computePuttRead();
   rebuildPlanVectors();
   rebuildShotArcs();
   buildProfileSVG();
@@ -1812,8 +2097,11 @@ function renderRoundCard() {
     missByClub[clubId][res]++; missByClub[clubId].tot++;
   };
 
-  let rowsHtml = "<tr><th>#</th><th>Par</th><th>Scr</th><th>Put</th><th>Tee</th><th>App</th></tr>";
-  for (const mh of MANIFEST) {
+  let rowsHtml = "<tr><th>Hole</th><th>Par</th><th>Scr</th><th>Put</th><th>Tee</th><th>App</th></tr>";
+  const ord = rotOrder();
+  for (let idx = 0; idx < ord.length; idx++) {
+    const mh = MANIFEST[ord[idx] - 1];
+    if (!mh) continue;
     const e = roundData[mh.n];
     const has = e && e.score;
     if (has) {
@@ -1852,9 +2140,77 @@ function renderRoundCard() {
     : "Log holes to see club-by-club Left/Right/Short/Long tendencies.";
 }
 
+function renderRoundHistory() {
+  const sumEl = document.getElementById("hist-summary");
+  const trEl  = document.getElementById("hist-club-trends");
+  const lstEl = document.getElementById("hist-list");
+
+  // Aggregate across saved rounds + current round for club miss trends
+  const allRounds = [...roundHistory];
+  const curKeys = Object.keys(roundData).filter(k => roundData[k]?.score);
+  const clubAgg = {};
+  const addC = (id, res) => {
+    if (!id || !res) return;
+    if (!clubAgg[id]) clubAgg[id] = { hit:0, left:0, right:0, short:0, long:0, tot:0 };
+    clubAgg[id][res]++; clubAgg[id].tot++;
+  };
+  const scanData = rd => {
+    for (const k of Object.keys(rd || {})) {
+      const e = rd[k], mh = MANIFEST[Number(k)-1]; if (!e || !mh) continue;
+      if (mh.par > 3 && e.fir) addC(e.teeClub, e.fir);
+      if (e.gir) addC(mh.par === 3 ? e.teeClub : e.appClub, e.gir);
+    }
+  };
+  for (const r of allRounds) scanData(r.data);
+  scanData(roundData);
+
+  if (allRounds.length) {
+    const full18 = allRounds.filter(r => r.holes >= 18);
+    const avgS = full18.length ? (full18.reduce((s, r) => s + r.score, 0) / full18.length).toFixed(1) : (allRounds.reduce((s, r) => s + r.score, 0) / allRounds.length).toFixed(1);
+    const best = Math.min(...(full18.length ? full18 : allRounds).map(r => r.score));
+    const firP = Math.round(100 * allRounds.reduce((s,r)=>s+r.firH,0) / Math.max(1, allRounds.reduce((s,r)=>s+r.firT,0)));
+    const girP = Math.round(100 * allRounds.reduce((s,r)=>s+r.girH,0) / Math.max(1, allRounds.reduce((s,r)=>s+r.girT,0)));
+    sumEl.innerHTML = `
+      <div class="g-sec" style="margin:0;padding:5px;"><div style="font-size:9px;color:#aaa;">ROUNDS</div><strong style="font-size:13px;">${allRounds.length}</strong></div>
+      <div class="g-sec" style="margin:0;padding:5px;"><div style="font-size:9px;color:#aaa;">AVG / BEST</div><strong style="font-size:12px;color:#ffd66b;">${avgS} / ${best}</strong></div>
+      <div class="g-sec" style="margin:0;padding:5px;"><div style="font-size:9px;color:#aaa;">FIR %</div><strong style="font-size:13px;color:#6ee7a0;">${firP}%</strong></div>
+      <div class="g-sec" style="margin:0;padding:5px;"><div style="font-size:9px;color:#aaa;">GIR %</div><strong style="font-size:13px;color:#6ee7a0;">${girP}%</strong></div>
+    `;
+  } else {
+    sumEl.innerHTML = `<div style="grid-column:1/-1;font-size:11px;color:#aaa;padding:4px;">Save completed rounds on the Round Card tab to build your trend history.</div>`;
+  }
+
+  const cids = Object.keys(clubAgg).sort((a,b) => clubAgg[b].tot - clubAgg[a].tot).slice(0, 7);
+  trEl.innerHTML = cids.length
+    ? `<strong style="color:#ffd66b;">All-Time Club Trends (${allRounds.length + (curKeys.length ? 1 : 0)} rds):</strong><br>` + cids.map(id => {
+        const s = clubAgg[id], pct = Math.round((s.hit / s.tot) * 100);
+        const cn = bag.find(x => x.id === id)?.short || id;
+        return `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;"><span><strong>${cn}</strong> (${s.tot})</span><span style="color:#6ee7a0;font-weight:700;">${pct}% hit</span><span style="opacity:.78;">L:${s.left} R:${s.right} Sh:${s.short} Lg:${s.long}</span></div>`;
+      }).join("")
+    : "Log tee & approach shots to chart your real Left / Right / Short / Long pattern by club.";
+
+  lstEl.innerHTML = allRounds.length
+    ? allRounds.map((r, i) => `
+      <div class="g-sec" style="margin:0;padding:6px 8px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:11.5px;font-weight:800;">${r.date} · ${r.rot} (${r.tee})</div>
+          <div style="font-size:10.5px;color:rgba(255,255,255,0.72);">${r.holes}h · FIR ${r.firH}/${r.firT} · GIR ${r.girH}/${r.girT} · ${r.putts} putts</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <strong style="font-size:14px;color:${r.score<=83?"#6ee7a0":"#ffd66b"};">${r.score}</strong>
+          <button class="sbtn" data-delhist="${i}" style="padding:2px 6px;font-size:11px;">×</button>
+        </div>
+      </div>`).join("")
+    : "";
+  lstEl.querySelectorAll("[data-delhist]").forEach(b => b.addEventListener("click", () => {
+    roundHistory.splice(Number(b.dataset.delhist), 1); saveHistory(); renderRoundHistory();
+  }));
+}
+
 // 18-Hole Grid Sheet
 function renderHoleGrid() {
   const g = document.getElementById("hgrid"); g.innerHTML = "";
+  document.querySelectorAll("#tee-seg button").forEach(b => b.classList.toggle("active", b.dataset.tee === activeTeeSet));
   for (const mh of MANIFEST) {
     const e = roundData[mh.n];
     const b = document.createElement("button");
@@ -1892,7 +2248,7 @@ function renderClubPicker() {
   }
 }
 
-// Load any hole 1..18 cleanly
+// Load any hole 1..27 cleanly
 async function loadHole(n) {
   n = Math.max(1, Math.min(18, n));
   activeHoleNum = n;
@@ -1907,6 +2263,9 @@ async function loadHole(n) {
     holeCache.set(n, data);
   }
   D = data;
+  baseTeePt = [...D.pts.tee];
+  baseCL = D.cl.map(p => [...p]);
+  measurePt = null; puttBall = null; puttInfo = null;
   [XMIN, XMAX, ZMIN, ZMAX, NX, NZ, MINFT, MAXFT, GMFT] = D.b;
   W_YD = XMAX - XMIN; L_YD = ZMAX - ZMIN;
 
@@ -1919,6 +2278,8 @@ async function loadHole(n) {
   const gRaw = b64Bytes(gB64);
   gElevFt = new Float32Array(GN * GN);
   for (let i = 0; i < gElevFt.length; i++) gElevFt[i] = GMFT - 16 + (gRaw[i] / 255) * 28;
+
+  applyTeeBoxToHole();
 
   for (let i = 0; i < GX; i++) { cellX[i] = XMIN + (i/(GX-1))*W_YD; cellU[i] = (i/(GX-1))*TW; }
   for (let j = 0; j < GZ; j++) { cellZ[j] = ZMIN + (j/(GZ-1))*L_YD; cellV[j] = (j/(GZ-1))*TH; }
@@ -2007,14 +2368,29 @@ function endPtr(e) {
   const wasTap = pointers.size === 1 && movedPx < 8 && downPos;
   pointers.delete(e.pointerId);
   if (pointers.size < 2) { lastPinch = 0; lastMid = null; }
-  if (wasTap && D && activeMode === "green") {
+  if (wasTap && D) {
     const rect = cv.getBoundingClientRect();
-    const hit = screenToGreenXZ(e.clientX - rect.left, e.clientY - rect.top);
-    if (hit && pointInPoly(hit[0], hit[1], D.poly.green)) {
-      pinMode = "custom";
-      customPin = [Number(hit[0].toFixed(1)), Number(hit[1].toFixed(1))];
-      document.querySelectorAll(".pbtn").forEach(b => b.classList.remove("active"));
-      applyPlanChange(false);
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    if (activeMode === "green") {
+      const hit = screenToGreenXZ(sx, sy);
+      if (hit && pointInPoly(hit[0], hit[1], D.poly.green)) {
+        if (puttMode) {
+          puttBall = [Number(hit[0].toFixed(1)), Number(hit[1].toFixed(1))];
+          computePuttRead();
+          updateToolPill();
+        } else {
+          pinMode = "custom";
+          customPin = [Number(hit[0].toFixed(1)), Number(hit[1].toFixed(1))];
+          document.querySelectorAll(".pbtn[data-pin]").forEach(b => b.classList.remove("active"));
+          applyPlanChange(false);
+        }
+      }
+    } else if (activeMode === "orbit" || activeMode === "top") {
+      const hit = screenToTerrainXZ(sx, sy);
+      if (hit) {
+        measurePt = hit;
+        updateToolPill();
+      }
     }
   }
 }
@@ -2076,10 +2452,52 @@ function render(ts) {
 }
 
 // Wire All Controls
-document.getElementById("btn-prev").addEventListener("click", () => loadHole(activeHoleNum === 1 ? 18 : activeHoleNum - 1));
-document.getElementById("btn-next").addEventListener("click", () => loadHole(activeHoleNum === 18 ? 1 : activeHoleNum + 1));
+function stepHole(delta) {
+  const ord = rotOrder();
+  const idx = ord.indexOf(activeHoleNum);
+  if (idx >= 0) loadHole(ord[(idx + delta + ord.length) % ord.length]);
+  else loadHole(((activeHoleNum - 1 + delta + 27) % 27) + 1);
+}
+document.getElementById("btn-prev").addEventListener("click", () => stepHole(-1));
+document.getElementById("btn-next").addEventListener("click", () => stepHole(1));
 document.getElementById("btn-hpick").addEventListener("click", () => toggleSheet("holes-sheet"));
 document.getElementById("close-holes").addEventListener("click", () => closeAllSheets());
+document.querySelectorAll("#rot-seg button").forEach(b => b.addEventListener("click", () => {
+  activeRot = b.dataset.rot;
+  try { localStorage.setItem("palmer_rot_v1", activeRot); } catch {}
+  renderHoleGrid();
+  if (!rotOrder().includes(activeHoleNum)) loadHole(rotOrder()[0]);
+  else syncPlanUI();
+}));
+document.querySelectorAll("#tee-seg button").forEach(b => b.addEventListener("click", () => {
+  activeTeeSet = b.dataset.tee;
+  try { localStorage.setItem("palmer_tee_v1", activeTeeSet); } catch {}
+  applyTeeBoxToHole();
+  renderHoleGrid();
+  applyPlanChange(false);
+}));
+
+// Putt Break Mode toggle & Tool Pill Clear
+document.getElementById("btn-putt-mode").addEventListener("click", e => {
+  puttMode = !puttMode;
+  e.currentTarget.classList.toggle("active", puttMode);
+  if (!puttMode) { puttBall = null; puttInfo = null; updateToolPill(); }
+});
+document.getElementById("tool-clear").addEventListener("click", () => {
+  measurePt = null; puttBall = null; puttInfo = null; updateToolPill();
+});
+
+// Bright-Sun Quick Yardage HUD
+document.getElementById("btn-sun").addEventListener("click", () => { closeAllSheets(); sunOpen = true; updateSunHUD(); });
+document.getElementById("sun-close").addEventListener("click", () => { sunOpen = false; updateSunHUD(); });
+document.getElementById("sun-prev").addEventListener("click", () => stepHole(-1));
+document.getElementById("sun-next").addEventListener("click", () => stepHole(1));
+document.getElementById("sun-score").addEventListener("click", () => { sunOpen = false; updateSunHUD(); toggleSheet("score-sheet"); });
+document.querySelectorAll("[data-sunpin]").forEach(b => b.addEventListener("click", () => {
+  pinMode = b.dataset.sunpin; customPin = null;
+  document.querySelectorAll(".pbtn[data-pin]").forEach(x => x.classList.toggle("active", x.dataset.pin === pinMode));
+  applyPlanChange(false);
+}));
 
 document.querySelectorAll(".cbtn[data-cam]").forEach(b => b.addEventListener("click", () => { closeAllSheets(); setPreset(b.dataset.cam); }));
 document.getElementById("btn-trace").addEventListener("click", e => {
@@ -2123,9 +2541,9 @@ document.getElementById("btn-gps").addEventListener("click", () => toggleSheet("
 document.getElementById("btn-gps-toggle").addEventListener("click", toggleLiveGPS);
 document.getElementById("btn-gps-demo").addEventListener("click", toggleDemoGPS);
 
-document.querySelectorAll(".pbtn").forEach(b => b.addEventListener("click", () => {
+document.querySelectorAll(".pbtn[data-pin]").forEach(b => b.addEventListener("click", () => {
   pinMode = b.dataset.pin; customPin = null;
-  document.querySelectorAll(".pbtn").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".pbtn[data-pin]").forEach(x => x.classList.toggle("active", x === b));
   applyPlanChange(false);
 }));
 
@@ -2143,17 +2561,44 @@ document.getElementById("caddie-toggle").addEventListener("click", () => {
 
 document.querySelectorAll("[data-sctab]").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("[data-sctab]").forEach(x => x.classList.toggle("active", x === b));
-  const isEntry = b.dataset.sctab === "entry";
-  document.getElementById("sc-entry-pane").style.display = isEntry ? "block" : "none";
-  document.getElementById("sc-card-pane").style.display  = isEntry ? "none" : "block";
-  if (!isEntry) renderRoundCard();
+  const tab = b.dataset.sctab;
+  document.getElementById("sc-entry-pane").style.display = tab === "entry" ? "block" : "none";
+  document.getElementById("sc-card-pane").style.display  = tab === "card"  ? "block" : "none";
+  document.getElementById("sc-hist-pane").style.display  = tab === "hist"  ? "block" : "none";
+  if (tab === "card") renderRoundCard();
+  if (tab === "hist") renderRoundHistory();
 }));
+document.getElementById("sc-save-hist").addEventListener("click", () => {
+  const ord = rotOrder();
+  const played = ord.filter(k => roundData[k]?.score);
+  if (!played.length) return;
+  let score = 0, par = 0, putts = 0, firH = 0, firT = 0, girH = 0, girT = 0;
+  const snap = {};
+  for (const k of played) {
+    const e = roundData[k], mh = MANIFEST[k - 1];
+    score += e.score; par += mh.par; putts += e.putts || 0;
+    if (mh.par > 3 && e.fir) { firT++; if (e.fir === "hit") firH++; }
+    if (e.gir) { girT++; if (e.gir === "hit") girH++; }
+    snap[k] = { ...e };
+  }
+  roundHistory.unshift({
+    date: new Date().toLocaleDateString([], { month: "short", day: "numeric" }),
+    rot: ROTATIONS[activeRot].label,
+    tee: TEE_DEFS[activeTeeSet].label,
+    holes: played.length, score, par, putts, firH, firT, girH, girT, data: snap,
+  });
+  saveHistory();
+  const btn = document.getElementById("sc-save-hist"); btn.textContent = "Saved ✓";
+  setTimeout(() => { btn.textContent = "Save Round"; }, 1400);
+});
 document.getElementById("sc-clear-hole").addEventListener("click", () => {
   delete roundData[activeHoleNum]; saveRound(); renderScoreEntry(); syncPlanUI(); renderHoleGrid();
 });
 document.getElementById("sc-save-next").addEventListener("click", () => {
   saveRound(); closeAllSheets();
-  if (activeHoleNum < 18) loadHole(activeHoleNum + 1);
+  const ord = rotOrder();
+  const idx = ord.indexOf(activeHoleNum);
+  if (idx >= 0 && idx < ord.length - 1) loadHole(ord[idx + 1]);
   else toggleSheet("score-sheet");
 });
 document.getElementById("sc-new-round").addEventListener("click", () => {
@@ -2162,9 +2607,10 @@ document.getElementById("sc-new-round").addEventListener("click", () => {
   }
 });
 document.getElementById("sc-copy").addEventListener("click", () => {
-  const lines = ["UTGC White Longhorns Round:"];
+  const lines = [`UT Golf Club (${TEE_DEFS[activeTeeSet].label} Tees) Round:`];
   let tot = 0, parT = 0;
-  for (const mh of MANIFEST) {
+  for (const id of rotOrder()) {
+    const mh = MANIFEST[id - 1]; if (!mh) continue;
     const e = roundData[mh.n]; if (!e?.score) continue;
     tot += e.score; parT += mh.par;
     lines.push(`H${mh.n} (P${mh.par}): ${e.score} | Putts:${e.putts??"-"} | Tee:${e.teeClub} ${e.fir||e.gir||"-"} | App:${mh.par===3?"-":(e.appClub+" "+(e.gir||"-"))}`);
@@ -2213,5 +2659,9 @@ window.__utgc = {
   setCaddieCollapsed: v => { caddieCollapsed = !!v; updateCaddieCard(); },
   setWind: (mph, deg) => { WIND.mph = mph; WIND.fromDeg = deg; WIND.status = "Test wind"; updateWindDirButtons(); applyPlanChange(false); },
   setTeeClub: id => { holeTeeChoice[activeHoleNum] = id; applyPlanChange(true); },
+  setTeeSet: s => { activeTeeSet = s; applyTeeBoxToHole(); applyPlanChange(false); },
+  setMeasure: (x, z) => { measurePt = [x, z]; updateToolPill(); },
+  setPuttBall: (x, z) => { puttMode = true; puttBall = [x, z]; computePuttRead(); updateToolPill(); },
+  setSun: v => { sunOpen = !!v; updateSunHUD(); },
 };
 })();

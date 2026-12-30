@@ -121,6 +121,7 @@
   }
   .rpill.on-gps { background: rgba(24,119,242,0.92); border-color: #fff; }
   .rpill.on-wind { border-color: rgba(110,231,160,0.65); }
+  .rpill.sun-btn-sm { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 14px; color: #ffd66b; border-color: rgba(255,214,107,0.45); }
   .w-arrow { display: inline-block; font-size: 13px; line-height: 1; transition: transform .25s ease; }
 
   /* Collapsible Live Caddie Call Card (Tee 6', Approach 6', and Live GPS) */
@@ -165,6 +166,67 @@
   .cad-chip.bail  { background: rgba(28,128,68,0.34); color: #9cf2be; }
   .cad-chip.wind  { background: rgba(38,120,184,0.36); color: #a8dcff; }
 
+  /* Tap-to-Measure & Putt Break Readout Pill */
+  .tool-pill {
+    position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 142px); left: 50%;
+    transform: translateX(-50%); z-index: 21;
+    background: rgba(12,20,28,0.94); border: 1px solid rgba(56,196,255,0.62);
+    border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 700;
+    color: #fff; box-shadow: 0 8px 22px rgba(0,0,0,0.44);
+    display: none; align-items: center; gap: 8px; max-width: calc(100% - 16px); white-space: nowrap;
+  }
+  .tool-pill.show { display: flex; }
+  .tool-pill.putt { border-color: rgba(110,231,160,0.72); }
+  .tool-pill button {
+    border: none; background: rgba(255,255,255,0.16); color: #fff;
+    width: 20px; height: 20px; border-radius: 50%; font-size: 13px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+
+  /* Bright-Sun High-Contrast Quick Yardage HUD */
+  .sun-hud {
+    position: absolute; inset: 0; z-index: 45; background: #000000; color: #ffffff;
+    display: none; flex-direction: column; justify-content: space-between;
+    padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  }
+  .sun-hud.show { display: flex; }
+  .sun-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .sun-btn {
+    border: 2px solid #ffffff; background: #141414; color: #ffffff;
+    border-radius: 12px; padding: 10px 14px; font-size: 14px; font-weight: 800; cursor: pointer;
+  }
+  .sun-btn.burnt { background: #d66000; border-color: #ffd66b; }
+  .sun-btn.green { background: #1a7a42; border-color: #7df2a8; }
+  .sun-main { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .sun-big { font-size: 92px; font-weight: 900; line-height: 0.92; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .sun-plays {
+    background: #1c1c1c; border: 2px solid #ffd66b; border-radius: 16px;
+    padding: 10px 20px; font-size: 24px; font-weight: 900; color: #ffd66b;
+  }
+  .sun-fmb { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; max-width: 380px; }
+  .sun-box {
+    border: 2px solid #444; background: #111; border-radius: 14px; padding: 10px 6px;
+    text-align: center; cursor: pointer; color: #fff;
+  }
+  .sun-box.active { border-color: #ff944d; background: #2b1808; }
+  .sun-box .sk { font-size: 11px; font-weight: 800; color: #bbb; text-transform: uppercase; }
+  .sun-box .sv { font-size: 26px; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .sun-info {
+    width: 100%; max-width: 380px; background: #111; border: 1px solid #333;
+    border-radius: 14px; padding: 11px 14px; font-size: 14px; font-weight: 700; line-height: 1.4;
+  }
+  .sun-bot { display: flex; gap: 10px; width: 100%; max-width: 380px; margin: 0 auto; }
+
+  /* Tee Box Selector Row */
+  .tee-seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: rgba(255,255,255,0.08); padding: 3px; border-radius: 9px; margin-bottom: 8px; }
+  .tee-seg button {
+    border: 1px solid transparent; background: transparent; color: rgba(255,255,255,0.82);
+    font-size: 11px; font-weight: 800; padding: 5px 2px; border-radius: 7px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+  }
+  .tee-seg button.active { background: rgba(255,255,255,0.18); border-color: #ffd66b; color: #fff; }
+  .tdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,0.45); }
+
   /* Pin Front / Mid / Back bar (shown in Green view & Approach view) */
   .pin-bar {
     position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 102px); left: 50%;
@@ -177,6 +239,7 @@
   .pbtn {
     border: none; background: transparent; color: rgba(255,255,255,0.82);
     font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; cursor: pointer;
+    white-space: nowrap; flex-shrink: 0;
   }
   .pbtn.active { background: #c55a00; color: #fff; }
   .pin-hint { font-size: 10px; color: rgba(255,255,255,0.62); padding: 0 6px; white-space: nowrap; }
@@ -261,7 +324,11 @@
     width: 24px; height: 24px; border-radius: 50%; font-size: 15px; cursor: pointer;
   }
 
-  /* 18-Hole Picker Grid */
+  /* 27-Hole Picker Grid & Rotation Switcher */
+  .rot-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: rgba(255,255,255,0.08); padding: 3px; border-radius: 9px; margin-bottom: 8px; }
+  .rot-seg button { border: none; background: transparent; color: rgba(255,255,255,0.8); font-size: 11px; font-weight: 800; padding: 6px 4px; border-radius: 7px; cursor: pointer; }
+  .rot-seg button.active { background: #c55a00; color: #fff; }
+  .nine-hdr { font-size: 10px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: #ffd66b; margin: 8px 0 4px; display: flex; justify-content: space-between; }
   .hgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .hcard {
     border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.05);
@@ -297,6 +364,7 @@
 
   /* GHIN Score Entry & Scorecard */
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: rgba(255,255,255,0.09); padding: 3px; border-radius: 9px; margin-bottom: 9px; }
+  .seg.seg3 { grid-template-columns: 1fr 1fr 1fr; }
   .seg button { border: none; background: transparent; color: rgba(255,255,255,0.8); font-size: 12px; font-weight: 700; padding: 6px; border-radius: 7px; cursor: pointer; }
   .seg button.active { background: #c55a00; color: #fff; }
   .g-sec { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; padding: 8px 9px; margin-bottom: 8px; }
@@ -347,7 +415,7 @@
       <button class="hpick" id="btn-hpick">
         <span class="hdot scoring" id="h-dot"></span>
         <span class="htitle" id="h-title">Hole 1</span>
-        <span class="hsub" id="h-sub">Par 4 · 348y · HCP 11</span>
+        <span class="hsub" id="h-sub">Par 4 · 348y · White</span>
         <span class="hscore-badge" id="h-tot-badge"></span>
       </button>
       <button class="hnav" id="btn-next" aria-label="Next hole">›</button>
@@ -369,7 +437,7 @@
     <span class="cf-y" id="cf-yds">219y</span>
   </button>
 
-  <!-- Upper-Right Wind & GPS Controls -->
+  <!-- Upper-Right Wind, GPS & Bright-Sun Controls -->
   <div class="rt-stack">
     <button class="rpill on-wind" id="btn-wind">
       <span class="w-arrow" id="w-arrow">↑</span>
@@ -378,6 +446,7 @@
     <button class="rpill" id="btn-gps">
       <span>◎</span><span id="gps-txt">GPS</span>
     </button>
+    <button class="rpill sun-btn-sm" id="btn-sun" title="Bright-sun quick yardage mode">☀</button>
   </div>
 
   <!-- Collapsible Live Caddie Call (Tee 6', Approach 6', and Live GPS) -->
@@ -390,13 +459,46 @@
     <div class="caddie-body" id="caddie-body"></div>
   </div>
 
-  <!-- Pin Front / Mid / Back Bar (Green & Approach views) -->
+  <!-- Tap-to-Measure & Putt Break Readout Pill -->
+  <div class="tool-pill" id="tool-pill">
+    <span id="tool-txt"></span>
+    <button id="tool-clear" aria-label="Clear">×</button>
+  </div>
+
+  <!-- Pin Front / Mid / Back + Putt Break Mode Bar -->
   <div class="pin-bar" id="pin-bar">
     <button class="pbtn" data-pin="front">Front</button>
     <button class="pbtn active" data-pin="mid">Mid</button>
     <button class="pbtn" data-pin="back">Back</button>
-    <span class="pin-hint" id="pin-hint">Tap green to move pin</span>
+    <button class="pbtn" id="btn-putt-mode" style="border:1px solid rgba(110,231,160,0.45);color:#8ef2b8;">⚪ Putt</button>
   </div>
+
+  <!-- Bright-Sun High-Contrast Quick Yardage HUD -->
+  <section class="sun-hud" id="sun-hud">
+    <div class="sun-top">
+      <button class="sun-btn" id="sun-prev">‹ Prev</button>
+      <div style="text-align:center;">
+        <div id="sun-hole" style="font-size:18px;font-weight:900;">K1 · #1</div>
+        <div id="sun-sub" style="font-size:12px;color:#ccc;font-weight:700;">Par 4 · Blue · 401y</div>
+      </div>
+      <button class="sun-btn" id="sun-next">Next ›</button>
+    </div>
+    <div class="sun-main">
+      <div id="sun-src-lbl" style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#66b8ff;">APPROACH TO MID PIN</div>
+      <div class="sun-big" id="sun-raw">146</div>
+      <div class="sun-plays" id="sun-plays">PLAYS 146 · 8-IRON</div>
+      <div class="sun-fmb">
+        <button class="sun-box" data-sunpin="front"><div class="sk">Front</div><div class="sv" id="sun-f">133</div></button>
+        <button class="sun-box active" data-sunpin="mid"><div class="sk">Mid</div><div class="sv" id="sun-m">146</div></button>
+        <button class="sun-box" data-sunpin="back"><div class="sk">Back</div><div class="sv" id="sun-b">159</div></button>
+      </div>
+      <div class="sun-info" id="sun-info"></div>
+    </div>
+    <div class="sun-bot">
+      <button class="sun-btn green" id="sun-score" style="flex:1;">Score</button>
+      <button class="sun-btn burnt" id="sun-close" style="flex:1.4;">Back to 3D</button>
+    </div>
+  </section>
 
   <!-- Bottom Action Pills -->
   <div class="fab-row">
@@ -416,13 +518,19 @@
     </div>
   </footer>
 
-  <!-- 18-Hole Grid Sheet -->
+  <!-- 27-Hole Grid & Rotation Sheet -->
   <aside class="sheet sheet-dark holes-sheet hidden" id="holes-sheet">
     <div class="sh-hdr">
       <span class="sh-ttl">UTGC · White Longhorns · Par 71</span>
       <button class="xbtn" id="close-holes">×</button>
     </div>
-    <div style="display:flex;gap:10px;font-size:10.5px;color:rgba(255,255,255,0.74);margin-bottom:8px;">
+    <div class="tee-seg" id="tee-seg">
+      <button data-tee="back"><span class="tdot" style="background:#1c1f24;"></span>Texas</button>
+      <button data-tee="orange"><span class="tdot" style="background:#bf5700;"></span>Orange</button>
+      <button class="active" data-tee="white"><span class="tdot" style="background:#f5f5f5;"></span>White</button>
+      <button data-tee="fwd"><span class="tdot" style="background:#e3b330;"></span>Fwd</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:10.5px;color:rgba(255,255,255,0.74);margin-bottom:6px;">
       <span><span style="color:#36d977;">●</span> Scoring (1,4,10,11,13,14)</span>
       <span><span style="color:#ff4b3e;">●</span> Danger (5,6,7,18)</span>
     </div>
@@ -522,9 +630,10 @@
       <span class="sh-ttl" id="sc-title">Hole 1 · Score &amp; Stats</span>
       <button class="xbtn" id="close-score">×</button>
     </div>
-    <div class="seg">
-      <button class="active" data-sctab="entry">Hole Entry</button>
-      <button data-sctab="card">Round Card &amp; Stats</button>
+    <div class="seg seg3">
+      <button class="active" data-sctab="entry">Entry</button>
+      <button data-sctab="card">Round Card</button>
+      <button data-sctab="hist">History</button>
     </div>
 
     <div id="sc-entry-pane">
@@ -563,9 +672,16 @@
       </div>
       <div id="sc-club-stats" style="font-size:11px;color:rgba(255,255,255,0.8);background:rgba(255,255,255,0.05);border-radius:8px;padding:6px 8px;margin-bottom:8px;line-height:1.4;"></div>
       <div style="display:flex;gap:6px;">
-        <button class="sbtn" id="sc-copy" style="flex:1;background:rgba(34,139,76,0.35);border-color:#6ee7a0;">Copy for GHIN</button>
-        <button class="sbtn" id="sc-new-round" style="background:rgba(196,55,45,0.28);border-color:#ff8073;">New Round</button>
+        <button class="sbtn" id="sc-save-hist" style="flex:1;background:rgba(38,120,184,0.42);border-color:#7cc8ff;">Save Round</button>
+        <button class="sbtn" id="sc-copy" style="flex:1;background:rgba(34,139,76,0.35);border-color:#6ee7a0;">Copy GHIN</button>
+        <button class="sbtn" id="sc-new-round" style="background:rgba(196,55,45,0.28);border-color:#ff8073;">Clear</button>
       </div>
+    </div>
+
+    <div id="sc-hist-pane" style="display:none;">
+      <div id="hist-summary" style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:8px;text-align:center;"></div>
+      <div id="hist-club-trends" style="font-size:11px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.10);border-radius:9px;padding:7px 8px;margin-bottom:8px;line-height:1.45;"></div>
+      <div id="hist-list" style="max-height:185px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;"></div>
     </div>
   </aside>
 
